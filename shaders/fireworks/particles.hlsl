@@ -26,21 +26,12 @@ VSParticleOut VSParticles(uint vid : SV_VertexID, ParticleInstIn inst) {
     VSParticleOut o;
     float2 corner = kQuadCorners[vid % 6];
 
-    bool isRefl = (uPostParams.w > 0.5);
     float2 p0 = inst.posPrev.xy;
     float2 p1 = inst.posPrev.zw;
 
-    if (isRefl) {
-        // Mirror across waterline wy = 0 with subtle animated horizontal ripple wobble!
-        float time = uResTime.z;
-        float wShift = sin(p0.x * 24.0 + p0.y * 42.0 - time * 2.6) * (0.008 + 0.014 * saturate(p0.y));
-        p0 = float2(p0.x + wShift, -p0.y * 0.42);
-        p1 = float2(p1.x + wShift, -p1.y * 0.42);
-    }
-
     float2 seg = p0 - p1;
     float segLen = length(seg);
-    float baseSize = inst.meta.x * (isRefl ? 1.55 : 1.0);
+    float baseSize = inst.meta.x;
 
     float2 fwd = (segLen > 1e-5) ? (seg / segLen) : float2(0.0, 1.0);
     float2 side = float2(-fwd.y, fwd.x);
@@ -61,17 +52,14 @@ VSParticleOut VSParticles(uint vid : SV_VertexID, ParticleInstIn inst) {
         strobe = 0.25 + 0.95 * pow(max(0.0, 0.5 + 0.5 * sin(ph)), 3.0);
     }
 
-    float reflAtten = isRefl ? (0.36 * exp(-max(0.0, -center.y) * 5.2)) : 1.0;
-    o.color = float4(inst.colInt.rgb * strobe * reflAtten, inst.colInt.a * reflAtten);
+    o.color = float4(inst.colInt.rgb * strobe, inst.colInt.a);
     o.meta  = float4(halfLen / max(1e-4, baseSize), inst.meta.y, inst.meta.z, worldPos.y);
     return o;
 }
 
 float4 PSSparks(VSParticleOut inp) : SV_TARGET {
-    // Strictly clip sky particles above waterline and reflected particles below waterline!
-    bool isRefl = (uPostParams.w > 0.5);
-    if (!isRefl && inp.meta.w < 0.0) discard;
-    if ( isRefl && inp.meta.w > 0.0) discard;
+    // Strictly clip above the skyline/taskbar baseline so nothing peeks under the taskbar!
+    if (inp.meta.w < 0.0) discard;
 
     // Tapered slender filament: razor-bright star head at q.y = +1 tapering delicately down to tail q.y = -1!
     float aspectLen = max(1.0, inp.meta.x);

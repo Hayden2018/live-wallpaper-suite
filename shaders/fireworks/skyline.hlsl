@@ -432,108 +432,97 @@ void EvalHongKong(float2 wp, float time, float glow, float3 flashCol, out float 
 }
 
 // =========================================================================
-// CITY 2: PARIS (Eiffel Tower + Arc de Triomphe + Haussmann & Seine Bridge)
+// CITY 2: PARIS (Eiffel Tower + Arc de Triomphe + Fuller Haussmann Skyline)
 // =========================================================================
 void EvalParis(float2 wp, float time, float glow, float3 flashCol, out float mask, out float3 col) {
     mask = 0.0;
     col = float3(0.0, 0.0, 0.0);
 
-    // 1. Uniform classic Haussmann Parisian 6-story mansard rooftops flanking left & right (no modern spires!)
-    EvalCityTowerBand(wp, 47.0, 0.072, 0.052, 0.102, -2.6, 2.6, -0.14, 0.14,
+    // 1. Fuller classic Haussmann Parisian mansard rooftops flanking left & right (no modern spires!)
+    EvalCityTowerBand(wp, 47.0, 0.078, 0.095, 0.168, -2.6, 2.6, -0.155, 0.155,
                       time, glow, flashCol, float3(1.0, 0.76, 0.38), float3(0.96, 0.84, 0.62), false, mask, col);
 
-    // 2. Iconic ARC DE TRIOMPHE (silhouetted on left rise at x = -0.43)
+    // 2. Prominent ARC DE TRIOMPHE on the left rise (x = -0.44)
     {
-        float ax = wp.x + 0.43;
-        if (abs(ax) < 0.058 && wp.y >= 0.030 && wp.y < 0.145) {
-            bool inArch = (abs(ax) < 0.020 && wp.y < 0.095) ||
-                          (length(float2(ax, wp.y - 0.095)) < 0.020);
+        float ax = wp.x + 0.44;
+        if (abs(ax) < 0.072 && wp.y >= 0.036 && wp.y < 0.198) {
+            bool inArch = (abs(ax) < 0.025 && wp.y < 0.128) ||
+                          (length(float2(ax, wp.y - 0.128)) < 0.025);
             if (!inArch) {
                 mask = 1.0;
-                float cornice = smoothstep(0.005, 0.001, abs(wp.y - 0.132)) + smoothstep(0.004, 0.001, abs(wp.y - 0.118));
-                col = float3(0.032, 0.030, 0.038) + float3(1.0, 0.78, 0.44) * (0.14 + 0.38 * cornice) * glow + flashCol * 0.14;
+                float cornice = smoothstep(0.006, 0.001, abs(wp.y - 0.182)) + smoothstep(0.005, 0.001, abs(wp.y - 0.162));
+                col = float3(0.034, 0.032, 0.040) + float3(1.0, 0.78, 0.44) * (0.16 + 0.40 * cornice) * glow + flashCol * 0.14;
             }
         }
     }
 
-    // 3. Champ de Mars silhouetted riverside trees + Pont d'Iéna arched stone bridge along Seine
+    // 3. Champ de Mars silhouetted trees + stone Parisian boulevard embankment
     {
-        float treeH = 0.044 + 0.016 * sin(wp.x * 23.0) * cos(wp.x * 11.0) + 0.010 * sin(wp.x * 41.0);
-        if (wp.y >= 0.022 && wp.y < treeH && abs(wp.x) > 0.11) {
+        float treeH = 0.068 + 0.022 * sin(wp.x * 23.0) * cos(wp.x * 11.0) + 0.012 * sin(wp.x * 41.0);
+        if (wp.y >= 0.030 && wp.y < treeH && abs(wp.x) > 0.125) {
             mask = 1.0;
             col = float3(0.012, 0.016, 0.024) + flashCol * 0.04;
         }
 
-        // Seine stone embankment + arched bridge (y = 0 .. 0.028)
-        if (wp.y >= 0.0 && wp.y < 0.028) {
+        // Stone embankment & arched parapet (y = 0 .. 0.036)
+        if (wp.y >= 0.0 && wp.y < 0.036) {
             float archPeriod = frac(wp.x * 5.2 + 0.5) - 0.5;
-            float archY = 0.018 * sqrt(max(0.0, 1.0 - pow(archPeriod * 2.35, 2.0)));
-            if (wp.y >= archY) {
-                mask = 1.0;
-                col = float3(0.022, 0.024, 0.034) + flashCol * 0.08;
-                // Warm vintage Parisian streetlamps along the Seine bridge
-                float lampD = length(float2(archPeriod / 5.2, wp.y - 0.026));
-                col += float3(1.0, 0.78, 0.36) * smoothstep(0.0085, 0.0015, lampD) * (0.55 + 0.95 * glow);
-            }
+            mask = 1.0;
+            col = float3(0.020, 0.022, 0.032) + flashCol * 0.07;
+            // Warm vintage Parisian streetlamps along the embankment
+            float lampD = length(float2(archPeriod / 5.2, wp.y - 0.033));
+            col += float3(1.0, 0.78, 0.36) * smoothstep(0.0095, 0.0015, lampD) * (0.55 + 0.95 * glow);
         }
     }
 
-    // 4. Iconic EIFFEL TOWER (hero center x = 0.0, height 0.485 + spire to 0.535!)
+    // 4. Iconic EIFFEL TOWER (hero center x = 0.0, towering to y = 0.545 + spire to 0.60!)
     {
         float ex = wp.x;
         float ey = wp.y;
-        if (abs(ex) < 0.155 && ey >= 0.0 && ey <= 0.545) {
+        if (abs(ex) < 0.175 && ey >= 0.0 && ey <= 0.61) {
             float ax = abs(ex);
-            float hNorm = saturate(ey / 0.485);
-            // Authentic graceful exponential sweep of the Eiffel Tower legs -> narrow upper shaft
-            float outerW = 0.122 * exp(-hNorm * 3.15) + 0.010 * (1.0 - hNorm * 0.55);
-            // 1st deck (y=0.112), 2nd deck (y=0.222), 3rd summit deck (y=0.452) flare subtly
-            float dDeck1 = abs(ey - 0.112);
-            float dDeck2 = abs(ey - 0.222);
-            float dDeck3 = abs(ey - 0.452);
-            if (dDeck1 < 0.011) outerW = max(outerW, 0.068);
-            if (dDeck2 < 0.009) outerW = max(outerW, 0.041);
-            if (dDeck3 < 0.008) outerW = max(outerW, 0.0155);
+            float hNorm = saturate(ey / 0.545);
+            float outerW = 0.136 * exp(-hNorm * 3.15) + 0.011 * (1.0 - hNorm * 0.55);
+            float dDeck1 = abs(ey - 0.126);
+            float dDeck2 = abs(ey - 0.250);
+            float dDeck3 = abs(ey - 0.508);
+            if (dDeck1 < 0.012) outerW = max(outerW, 0.076);
+            if (dDeck2 < 0.010) outerW = max(outerW, 0.046);
+            if (dDeck3 < 0.009) outerW = max(outerW, 0.0175);
 
-            // Inner hollow cutouts: semicircular ground arch + lower central gap + middle gap
             bool inHole = false;
-            // Semicircular ground arch between the four legs
-            float archR = 0.066;
-            if (ey < 0.098 && length(float2(ex * 0.98, (ey - 0.016) * 1.10)) < archR) {
+            float archR = 0.074;
+            if (ey < 0.110 && length(float2(ex * 0.98, (ey - 0.018) * 1.10)) < archR) {
                 inHole = true;
             }
-            // Inner window between 1st and 2nd observation decks
-            if (ey > 0.123 && ey < 0.212 && ax < outerW * 0.44) {
+            if (ey > 0.138 && ey < 0.238 && ax < outerW * 0.44) {
                 inHole = true;
             }
 
-            bool inSpire = (ey > 0.478 && ey < 0.535 && ax < lerp(0.0045, 0.0014, saturate((ey - 0.478) / 0.057)));
+            bool inSpire = (ey > 0.538 && ey < 0.600 && ax < lerp(0.0050, 0.0015, saturate((ey - 0.538) / 0.062)));
 
-            if ((ax <= outerW && ey <= 0.485 && !inHole) || inSpire) {
-                // Iron X-lattice cutout texture inside the tower silhouette
+            if ((ax <= outerW && ey <= 0.545 && !inHole) || inSpire) {
                 float uLat = ax / max(0.008, outerW);
-                float latticeFreq = lerp(24.0, 52.0, hNorm);
+                float latticeFreq = lerp(22.0, 48.0, hNorm);
                 float diagA = abs(frac(ex * latticeFreq + ey * latticeFreq * 1.05) - 0.5);
                 float diagB = abs(frac(ex * latticeFreq - ey * latticeFreq * 1.05) - 0.5);
                 float ironBar = smoothstep(0.16, 0.05, min(diagA, diagB));
                 float frameEdge = smoothstep(0.76, 0.94, uLat);
-                float deckSolid = max(step(dDeck1, 0.011), max(step(dDeck2, 0.009), step(dDeck3, 0.008)));
+                float deckSolid = max(step(dDeck1, 0.012), max(step(dDeck2, 0.010), step(dDeck3, 0.009)));
                 float solid = max(max(ironBar * 0.95, frameEdge), max(deckSolid, inSpire ? 1.0 : 0.0));
 
                 if (solid > 0.18) {
                     mask = max(mask, saturate(solid));
-                    // Signature warm golden-champagne Eiffel Tower night illumination!
                     float3 champagne = float3(1.05, 0.70, 0.26);
                     float3 ironBase  = float3(0.036, 0.024, 0.020) + champagne * (0.34 + 0.58 * glow) * (0.62 + 0.38 * (1.0 - uLat));
-                    float deckGlow = smoothstep(0.014, 0.002, dDeck1) * 0.65 +
-                                     smoothstep(0.012, 0.002, dDeck2) * 0.55 +
-                                     smoothstep(0.010, 0.002, dDeck3) * 0.70;
+                    float deckGlow = smoothstep(0.015, 0.002, dDeck1) * 0.65 +
+                                     smoothstep(0.013, 0.002, dDeck2) * 0.55 +
+                                     smoothstep(0.011, 0.002, dDeck3) * 0.70;
                     ironBase += champagne * deckGlow * (0.45 + 0.75 * glow);
                     float2 spCell = floor(float2(ex * 125.0, ey * 125.0));
                     float spRnd = Hash21(spCell + 19.3);
                     float spPulse = pow(max(0.0, sin(time * 5.2 + spRnd * 80.0)), 14.0);
                     ironBase += float3(1.0, 0.94, 0.78) * step(0.84, spRnd) * spPulse * glow * 1.10;
-                    // Gentle firework rim tint (never washes out Paris's iconic warm gold!)
                     ironBase += flashCol * (0.14 + 0.20 * frameEdge);
                     col = lerp(col, ironBase, saturate(solid));
                 }
@@ -554,13 +543,19 @@ void EvalCitySkyline(float2 wp, float cityId, float time, float glow, float3 fla
 }
 
 // =========================================================================
-// Main Pixel Shader: Sky + Stars + Skyline + Dynamic Flash + Water Reflection
+// Main Pixel Shader: Midnight Sky + Stars + Skyline (Directly Above Taskbar)
 // =========================================================================
 float4 PSSkyline(VSQuadOut inp) : SV_TARGET {
     float2 wp = ScreenUVToWorld(inp.uv);
+
+    // Solid dark ground/base mask underneath the Windows taskbar strip (no water reflection!)
+    if (wp.y < 0.0) {
+        return float4(0.007, 0.010, 0.018, 1.0);
+    }
+
     float time = uResTime.z;
     float cityId = uViewInfo.z;
-    float skylineGlow = uSettings.y;
+    float skylineGlow = 1.0; // Always full crisp architectural glow
     float starDensity = uSettings.z;
 
     // Accumulate refined, tight real-time firework flash lighting (velvety midnight sky stays crisp!)
@@ -575,100 +570,48 @@ float4 PSSkyline(VSQuadOut inp) : SV_TARGET {
             float d = length(wp - fp);
             float fall = exp(-(d * d) / (rad * rad * 0.30));
             skyFlash += uFlashCol[i].rgb * inten * fall * 0.048;
-            float dRim = length(float2(wp.x - fp.x, (max(0.0, wp.y) - fp.y) * 0.78));
+            float dRim = length(float2(wp.x - fp.x, (wp.y - fp.y) * 0.78));
             float rimFall = exp(-(dRim * dRim) / (rad * rad * 1.65));
             rimFlash += uFlashCol[i].rgb * inten * rimFall * 0.26;
         }
     }
 
     // Velvety dark midnight sky (calm upper sky for effortless desktop icon legibility!)
-    float skyGrad = saturate(wp.y / 1.05);
+    float skyGrad = saturate(wp.y / 1.25);
     float3 zenithCol  = float3(0.005, 0.009, 0.022);
     float3 midSkyCol  = float3(0.011, 0.021, 0.048);
     float3 horizCol   = (cityId < 0.5) ? float3(0.032, 0.048, 0.088) :
                         (cityId < 1.5) ? float3(0.026, 0.052, 0.098) :
                                          float3(0.046, 0.038, 0.064);
     float3 skyCol = lerp(midSkyCol, zenithCol, pow(skyGrad, 0.72));
-    float horizBand = exp(-max(0.0, wp.y) * 5.2);
-    skyCol = lerp(skyCol, horizCol, horizBand * (0.42 + 0.58 * skylineGlow));
+    float horizBand = exp(-wp.y * 4.4);
+    skyCol = lerp(skyCol, horizCol, horizBand);
 
     // Subtle wispy high-altitude nocturnal clouds lit softly by fireworks
-    if (wp.y > 0.0) {
-        float cNoise = Fbm3(float2(wp.x * 1.45 + time * 0.012, wp.y * 2.8));
-        float cloudMask = smoothstep(0.48, 0.82, cNoise) * smoothstep(0.02, 0.28, wp.y) * smoothstep(0.95, 0.35, wp.y);
-        skyCol += (float3(0.010, 0.016, 0.030) + skyFlash * 0.95) * cloudMask * 0.45;
-        skyCol += skyFlash * 0.24;
+    float cNoise = Fbm3(float2(wp.x * 1.45 + time * 0.012, wp.y * 2.6));
+    float cloudMask = smoothstep(0.48, 0.82, cNoise) * smoothstep(0.04, 0.34, wp.y) * smoothstep(1.18, 0.42, wp.y);
+    skyCol += (float3(0.010, 0.016, 0.030) + skyFlash * 0.95) * cloudMask * 0.45;
+    skyCol += skyFlash * 0.24;
 
-        // Paris Eiffel Tower delicate sweeping summit lighthouse beam
-        if (cityId > 1.5) {
-            float2 tip = float2(0.0, 0.462);
-            float2 dv = wp - tip;
-            float beamAng = sin(time * 0.55) * 0.55;
-            float2 bDir = normalize(float2(cos(beamAng), sin(beamAng) * 0.24 + 0.12));
-            float proj = dot(dv, bDir);
-            float perp = abs(dv.x * (-bDir.y) + dv.y * bDir.x);
-            float beam = smoothstep(0.008 + abs(proj) * 0.11, 0.0, perp) * exp(-abs(proj) * 2.35);
-            skyCol += float3(1.0, 0.90, 0.70) * beam * 0.048 * (0.35 + 0.65 * skylineGlow);
-        }
-
-        // Crisp starfield in upper sky
-        skyCol += EvalStarfield(wp, time, starDensity, 1.0 - horizBand * 0.65);
-
-        // Foreground iconic skyline
-        float cityMask = 0.0;
-        float3 cityCol = float3(0.0, 0.0, 0.0);
-        EvalCitySkyline(wp, cityId, time, skylineGlow, rimFlash, cityMask, cityCol);
-        float3 outCol = lerp(skyCol, cityCol, saturate(cityMask));
-        return float4(outCol, 1.0);
-    } else {
-        // =====================================================================
-        // HARBOR / SEINE WATER SURFACE (wy < 0.0) — Organic Perspective Waves!
-        // =====================================================================
-        float depth = -wp.y;
-        float distT = saturate(depth / 0.36);
-
-        // Perspective-foreshortened multi-octave organic harbor ripples (ZERO uniform stripes!)
-        float perspY = 1.0 / (depth + 0.035);
-        float n1 = ValueNoise(float2(wp.x * 16.0 + time * 0.45, perspY * 1.15 - time * 1.10)) - 0.5;
-        float n2 = ValueNoise(float2(wp.x * 38.0 - time * 0.65, perspY * 2.60 + time * 1.65)) - 0.5;
-        float n3 = ValueNoise(float2(wp.x * 8.5  + time * 0.22, depth * 65.0 - time * 0.95)) - 0.5;
-        float ripple = n1 * 0.55 + n2 * 0.30 + n3 * 0.15;
-
-        float2 reflP = float2(wp.x + ripple * (0.008 + 0.026 * distT),
-                              depth * 1.10 + ripple * (0.004 + 0.012 * distT));
-
-        // Reflected sky + skyline
-        float3 rSky = lerp(horizCol * (0.40 + 0.55 * skylineGlow), zenithCol, saturate(reflP.y * 1.25));
-        float rMask = 0.0;
-        float3 rCity = float3(0.0, 0.0, 0.0);
-        EvalCitySkyline(reflP, cityId, time, skylineGlow, rimFlash, rMask, rCity);
-        float3 reflCol = lerp(rSky, rCity * 1.08, saturate(rMask));
-
-        // Shimmering broken vertical firework reflection columns on dark water!
-        float3 fwRefl = float3(0.0, 0.0, 0.0);
-        [unroll]
-        for (int i = 0; i < 8; ++i) {
-            float inten = uFlashPos[i].z;
-            if (inten > 0.001) {
-                float2 fp = uFlashPos[i].xy;
-                float rad = max(0.16, uFlashPos[i].w);
-                float dx = (wp.x - fp.x) + ripple * 0.032;
-                float colWidth = rad * (0.30 + 0.42 * distT);
-                float horizGlow = exp(-(dx * dx) / max(0.003, colWidth * colWidth));
-                float vertFade = exp(-depth * (3.2 + 1.8 / max(0.25, fp.y)));
-                float waveGlint = 0.42 + 0.58 * smoothstep(-0.18, 0.32, n1 + n2 * 0.7);
-                fwRefl += uFlashCol[i].rgb * inten * horizGlow * vertFade * waveGlint * 0.38;
-            }
-        }
-
-        // Deep dark harbor water absorption + organic capillary wave crest modulation
-        float3 deepWater = float3(0.005, 0.010, 0.022);
-        float fresnel = lerp(0.56, 0.28, distT);
-        float3 waterCol = lerp(deepWater, reflCol, fresnel) + fwRefl;
-        waterCol *= (0.82 + 0.28 * smoothstep(-0.25, 0.30, n1 * 0.6 + n2 * 0.4));
-        // Thin glistening shoreline contact horizon line
-        waterCol += (horizCol * 0.32 + rimFlash * 0.14) * exp(-depth * 95.0);
-
-        return float4(waterCol, 1.0);
+    // Paris Eiffel Tower delicate sweeping summit lighthouse beam
+    if (cityId > 1.5) {
+        float2 tip = float2(0.0, 0.520);
+        float2 dv = wp - tip;
+        float beamAng = sin(time * 0.55) * 0.55;
+        float2 bDir = normalize(float2(cos(beamAng), sin(beamAng) * 0.24 + 0.12));
+        float proj = dot(dv, bDir);
+        float perp = abs(dv.x * (-bDir.y) + dv.y * bDir.x);
+        float beam = smoothstep(0.008 + abs(proj) * 0.11, 0.0, perp) * exp(-abs(proj) * 2.35);
+        skyCol += float3(1.0, 0.90, 0.70) * beam * 0.048;
     }
+
+    // Crisp starfield in upper sky
+    skyCol += EvalStarfield(wp, time, starDensity, 1.0 - horizBand * 0.65);
+
+    // Foreground iconic skyline resting cleanly on top of the Windows taskbar
+    float cityMask = 0.0;
+    float3 cityCol = float3(0.0, 0.0, 0.0);
+    EvalCitySkyline(wp, cityId, time, skylineGlow, rimFlash, cityMask, cityCol);
+    float3 outCol = lerp(skyCol, cityCol, saturate(cityMask));
+    return float4(outCol, 1.0);
 }

@@ -471,9 +471,12 @@ public:
         if (ev.type == DesktopInputType::Click) {
             float wx = 0.0f, wy = 0.0f;
             ScreenUVToWorldCpu(ev.u, ev.v, wx, wy);
-            // Launch a celebratory rocket bursting right where the user clicked in the night sky!
-            if (wy > 0.16f) {
-                LaunchRocketTo(wx, std::clamp(wy, 0.28f, GetWorldMaxY() * 0.90f), 1.08f, true);
+            // Instantaneous vibrant firework detonation right where clicked in the night sky!
+            if (wy > 0.14f) {
+                float burstY = std::clamp(wy, 0.22f, GetWorldMaxY() * 0.92f);
+                ShellType type = static_cast<ShellType>(static_cast<int>(Rand01() * 5.0f) % 5);
+                int palIdx = static_cast<int>(Rand01() * 8.0f) % 8;
+                DetonateShell(wx, burstY, type, palIdx, 1.15f);
             }
         }
     }
@@ -489,8 +492,6 @@ public:
                 else if (v == L"paris")                      params.Set("CitySkyline", 2.0f);
             } else if (a.rfind(L"--intensity=", 0) == 0) {
                 params.Set("FireworkIntensity", Clamp01(static_cast<float>(_wtof(a.substr(12).c_str()))));
-            } else if (a.rfind(L"--glow=", 0) == 0) {
-                params.Set("SkylineGlow", Clamp01(static_cast<float>(_wtof(a.substr(7).c_str()))));
             } else if (a.rfind(L"--stars=", 0) == 0) {
                 params.Set("StarDensity", Clamp01(static_cast<float>(_wtof(a.substr(8).c_str()))));
             }
@@ -559,7 +560,6 @@ private:
                     swprintf_s(b, L"%d%%", static_cast<int>(std::lround(v * 100.0f)));
                     return b;
                 }),
-            ControlSpec::MakeSlider("SkylineGlow", L"Skyline Glow", 0.68f, false, 0),
             ControlSpec::MakeSlider("StarDensity", L"Star Density", 0.62f, false, 0, "",
                 [](float v, const SceneParams&) -> std::wstring {
                     if (v < 0.02f) return L"Off";
@@ -579,7 +579,6 @@ private:
     void ReadParams(const SceneParams& p) {
         m_cityId            = std::clamp(p.GetInt("CitySkyline", 0), 0, 2);
         m_fireworkIntensity = Clamp01(p.Get("FireworkIntensity", 0.48f));
-        m_skylineGlow       = Clamp01(p.Get("SkylineGlow", 0.68f));
         m_starDensity       = Clamp01(p.Get("StarDensity", 0.62f));
         m_soundEnabled      = p.GetBool("FireworksSound", true);
         m_soundVolume       = Clamp01(p.Get("SoundVolume", 0.45f));
@@ -597,11 +596,10 @@ private:
     void ComputeViewParams(float& outAspect, float& outHorizonY, float& outZoom) const {
         outAspect = static_cast<float>(std::max<uint32_t>(1, m_width)) / static_cast<float>(std::max<uint32_t>(1, m_height));
         float portraitT = 1.0f - Smoothstep(0.55f, 1.30f, outAspect);
-        float ultraT    = Smoothstep(2.15f, 3.55f, outAspect);
-        // Keep skyline waterline cleanly above the Windows taskbar across all aspects!
-        outHorizonY = std::clamp(0.245f + 0.030f * portraitT + 0.020f * ultraT + m_taskbarOffsetNdc * 0.72f, 0.20f, 0.38f);
-        // Isotropic zoom lifts vertical sky room on portrait so full landmark ensemble fits cleanly
-        outZoom = 1.0f + 0.66f * portraitT;
+        // Skyline sits directly on top of the Windows taskbar (flush at bottom when windowed!)
+        outHorizonY = std::clamp(m_taskbarBottomFrac, 0.0f, 0.16f);
+        // Isotropic zoom preserves exact landmark scale across 16:9, 32:9, and 9:16 with expanded sky above!
+        outZoom = 1.24f + 1.00f * portraitT;
     }
 
     float GetWorldHalfX() const {
@@ -725,16 +723,16 @@ private:
     void SeedCelebrationSalvo() {
         float halfX = GetWorldHalfX();
         float maxY = GetWorldMaxY();
-        // Hero balanced opening bursts so frame 1 & previews bloom with unmistakable jewel-tone variety!
+        // Hero balanced opening bursts enjoying the expanded starry night sky above the skyline!
         float span = std::min(halfX * 0.74f, 1.35f);
-        DetonateShell(-span * 0.56f, maxY * 0.63f, ShellType::Chrysanthemum, 1, 1.04f); // Electric Cyan -> Royal Violet
-        DetonateShell( span * 0.46f, maxY * 0.67f, ShellType::DualCorePeony, 0, 1.02f); // Ruby Crimson & Imperial Gold
-        DetonateShell( span * 0.00f, maxY * 0.76f, ShellType::GoldenWillow,  5, 1.00f); // Weeping Imperial Gold
+        DetonateShell(-span * 0.54f, maxY * 0.58f, ShellType::Chrysanthemum, 1, 1.18f); // Electric Cyan -> Royal Violet
+        DetonateShell( span * 0.46f, maxY * 0.62f, ShellType::DualCorePeony, 0, 1.16f); // Ruby Crimson & Imperial Gold
+        DetonateShell( span * 0.00f, maxY * 0.72f, ShellType::GoldenWillow,  5, 1.14f); // Weeping Imperial Gold
         if (halfX > 1.55f) {
-            DetonateShell(-halfX * 0.70f, maxY * 0.65f, ShellType::Crossette,  3, 1.00f); // Emerald Jade & Cyan
-            DetonateShell( halfX * 0.68f, maxY * 0.62f, ShellType::DualCorePeony, 4, 1.00f); // Sapphire & Rose Magenta
+            DetonateShell(-halfX * 0.70f, maxY * 0.60f, ShellType::Crossette,     3, 1.14f); // Emerald Jade & Cyan
+            DetonateShell( halfX * 0.68f, maxY * 0.58f, ShellType::DualCorePeony, 4, 1.14f); // Sapphire & Rose Magenta
         }
-        LaunchRocketTo(span * 0.68f, maxY * 0.62f, 0.96f, false);
+        LaunchRocketTo(span * 0.68f, maxY * 0.58f, 1.10f, false);
     }
 
     SparkState& AllocSpark() {
@@ -1023,14 +1021,14 @@ private:
             m_launchTimer = 0.65f + Rand01() * 0.85f;
             float spanX = halfX * 0.82f;
             float tx = RandSigned() * spanX;
-            // Bias bursts gracefully above landmarks while keeping upper-left desktop icon strip calm
-            float ty = maxY * (0.48f + Rand01() * 0.34f);
-            float sz = 0.78f + Rand01() * 0.42f;
+            // Enjoy the expanded night sky above the skyline while keeping upper-left icon zone calm
+            float ty = maxY * (0.44f + Rand01() * 0.36f);
+            float sz = 0.92f + Rand01() * 0.46f;
             LaunchRocketTo(tx, ty, sz, false);
 
             // Occasional synchronized twin salvo at higher intensity!
             if (m_fireworkIntensity > 0.55f && Rand01() < (m_fireworkIntensity - 0.45f) * 0.75f) {
-                LaunchRocketTo(-tx * (0.7f + Rand01() * 0.3f), maxY * (0.50f + Rand01() * 0.30f), 0.82f + Rand01() * 0.32f, false);
+                LaunchRocketTo(-tx * (0.7f + Rand01() * 0.3f), maxY * (0.46f + Rand01() * 0.32f), 0.96f + Rand01() * 0.36f, false);
             }
         }
 
@@ -1276,7 +1274,7 @@ private:
             cb.viewInfo[2] = static_cast<float>(m_cityId);
             cb.viewInfo[3] = m_taskbarBottomFrac;
             cb.settings[0] = m_fireworkIntensity;
-            cb.settings[1] = m_skylineGlow;
+            cb.settings[1] = 1.0f; // Always full crisp architectural skyline glow
             cb.settings[2] = m_starDensity;
             cb.settings[3] = static_cast<float>(m_frameCount & 1023u);
             cb.postParams[0] = blurX;
@@ -1340,16 +1338,12 @@ private:
                 m_context->DrawInstanced(6, m_activeSmokeCount, 0, 0);
             }
 
-            // PASS 1c: GPU-Instanced HDR Firework Streaks & Rockets (Sky Pass + Mirrored Water Reflection Pass!)
+            // PASS 1c: GPU-Instanced HDR Firework Streaks & Rockets (Sky Pass Only — no water reflection!)
             if (m_activeSparkCount > 0) {
                 ID3D11Buffer* vb = m_sparkInstVb.Get();
                 m_context->OMSetBlendState(m_bsAdditive.Get(), nullptr, 0xFFFFFFFF);
                 m_context->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
                 m_context->PSSetShader(m_psSparks.Get(), nullptr, 0);
-                m_context->DrawInstanced(6, m_activeSparkCount, 0, 0);
-
-                // Mirrored rippled harbor reflection of live firework sparks!
-                updateCB(m_sceneW, m_sceneH, 0.0f, 0.0f, 0.42f, 1.0f);
                 m_context->DrawInstanced(6, m_activeSparkCount, 0, 0);
             }
         }
@@ -1423,7 +1417,6 @@ private:
 
     int   m_cityId = 0;
     float m_fireworkIntensity = 0.48f;
-    float m_skylineGlow = 0.68f;
     float m_starDensity = 0.62f;
     bool  m_soundEnabled = true;
     float m_soundVolume = 0.45f;
