@@ -1,0 +1,15 @@
+#include "scenes/rainy_window/resources.h"
+
+IDR_RAINY_HLSL_COMMON      RCDATA "../shaders/rainy_window/common.hlsli"
+IDR_RAINY_HLSL_CITY        RCDATA "../shaders/rainy_window/city_scene.hlsl"
+IDR_RAINY_HLSL_BOKEH       RCDATA "../shaders/rainy_window/bokeh_blur.hlsl"
+IDR_RAINY_HLSL_MIST        RCDATA "../shaders/rainy_window/mist_blur.hlsl"
+IDR_RAINY_HLSL_GLASS       RCDATA "../shaders/rainy_window/window_glass.hlsl"
+IDR_RAINY_HLSL_COMPOSITE   RCDATA "../shaders/rainy_window/composite.hlsl"
+
+IDR_RAINY_CSO_VS_QUAD      RCDATA "rainy_vs_quad.cso"
+IDR_RAINY_CSO_PS_CITY      RCDATA "rainy_ps_city.cso"
+IDR_RAINY_CSO_PS_BOKEH     RCDATA "rainy_ps_bokeh.cso"
+IDR_RAINY_CSO_PS_MIST      RCDATA "rainy_ps_mist.cso"
+IDR_RAINY_CSO_PS_GLASS     RCDATA "rainy_ps_glass.cso"
+IDR_RAINY_CSO_PS_COMPOSITE RCDATA "rainy_ps_composite.cso"

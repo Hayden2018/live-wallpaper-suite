@@ -63,13 +63,19 @@ bool IsOtherAppPlayingAudio(IMMDevice* device, DWORD myPid) {
 void WasapiAudioEngine::Start(FillCallback fillCb) {
     if (m_running.load()) return;
     m_fillCb = std::move(fillCb);
+    m_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m_running.store(true);
     m_thread = std::thread(&WasapiAudioEngine::AudioThreadProc, this);
 }
 
 void WasapiAudioEngine::Shutdown() {
     m_running.store(false);
+    if (m_stopEvent) SetEvent(static_cast<HANDLE>(m_stopEvent));
     if (m_thread.joinable()) m_thread.join();
+    if (m_stopEvent) {
+        CloseHandle(static_cast<HANDLE>(m_stopEvent));
+        m_stopEvent = nullptr;
+    }
     m_fillCb = nullptr;
     m_autoMuted.store(false);
 }
@@ -161,12 +167,17 @@ void WasapiAudioEngine::AudioThreadProc() {
     float smoothGain = 0.0f;
     std::vector<float> stereoBuf;
 
+    auto idleWait = [&](DWORD ms) {
+        if (m_stopEvent) WaitForSingleObject(static_cast<HANDLE>(m_stopEvent), ms);
+        else Sleep(ms);
+    };
+
     while (m_running.load(std::memory_order_relaxed)) {
         const bool enabled = m_enabled.load(std::memory_order_relaxed);
         const bool paused  = m_systemPaused.load(std::memory_order_relaxed);
         const float vol    = m_volume.load(std::memory_order_relaxed);
 
-        // True 0-CPU idle sleep when disabled, paused, or 0% volume
+        // True 0-CPU idle sleep when disabled, paused, or 0% volume (wakes instantaneously on Shutdown!)
         if (!enabled || paused || vol <= 0.001f) {
             if (clientRunning && audioClient) {
                 audioClient->Stop();
@@ -175,13 +186,13 @@ void WasapiAudioEngine::AudioThreadProc() {
             }
             smoothGain = 0.0f;
             m_autoMuted.store(false, std::memory_order_relaxed);
-            Sleep(180);
+            idleWait(180);
             continue;
         }
 
         if (!clientInitialized) {
             if (!initClient()) {
-                Sleep(400);
+                idleWait(400);
                 continue;
             }
         }
@@ -199,20 +210,23 @@ void WasapiAudioEngine::AudioThreadProc() {
                 audioClient->Reset();
                 clientRunning = false;
             }
-            Sleep(200);
+            idleWait(200);
             continue;
         }
 
         if (!clientRunning) {
             if (FAILED(audioClient->Start())) {
                 releaseClient();
-                Sleep(250);
+                idleWait(250);
                 continue;
             }
             clientRunning = true;
         }
 
-        DWORD waitRes = WaitForSingleObject(hEvent, 120);
+        HANDLE waitHandles[2] = { hEvent, static_cast<HANDLE>(m_stopEvent) };
+        DWORD waitRes = m_stopEvent
+            ? WaitForMultipleObjects(2, waitHandles, FALSE, 120)
+            : WaitForSingleObject(hEvent, 120);
         if (waitRes != WAIT_OBJECT_0) continue;
 
         UINT32 padding = 0;

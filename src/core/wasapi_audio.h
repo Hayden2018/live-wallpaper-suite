@@ -41,6 +41,7 @@ private:
     void AudioThreadProc();
 
     FillCallback m_fillCb;
+    void* m_stopEvent = nullptr;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_enabled{false};
     std::atomic<bool> m_systemPaused{false};

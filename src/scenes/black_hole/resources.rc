@@ -1,0 +1,13 @@
+#include "scenes/black_hole/resources.h"
+
+IDR_BH_HLSL_COMMON       RCDATA "../shaders/black_hole/common.hlsli"
+IDR_BH_HLSL_BLACKHOLE    RCDATA "../shaders/black_hole/blackhole.hlsl"
+IDR_BH_HLSL_POST         RCDATA "../shaders/black_hole/post.hlsl"
+
+IDR_BH_CSO_VS_BLACKHOLE  RCDATA "bh_vs_blackhole.cso"
+IDR_BH_CSO_PS_BLACKHOLE  RCDATA "bh_ps_blackhole.cso"
+IDR_BH_CSO_VS_POST       RCDATA "bh_vs_post.cso"
+IDR_BH_CSO_PS_BRIGHTPASS RCDATA "bh_ps_brightpass.cso"
+IDR_BH_CSO_PS_DOWNSAMPLE RCDATA "bh_ps_downsample.cso"
+IDR_BH_CSO_PS_BLUR       RCDATA "bh_ps_blur.cso"
+IDR_BH_CSO_PS_COMPOSITE  RCDATA "bh_ps_composite.cso"

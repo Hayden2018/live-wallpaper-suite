@@ -270,7 +270,7 @@ public:
     virtual bool WantsWheel() const { return false; }
     virtual bool WantsHover() const { return false; }
     virtual void OnDesktopInput(const DesktopInputEvent& /*ev*/, SceneParams& /*params*/, bool& /*outParamsDirty*/) {}
-    virtual void OnAction(const std::string& /*actionKey*/) {}
+    virtual void OnAction(const std::string& /*actionKey*/, SceneParams& /*params*/, bool& /*outParamsDirty*/) {}
 
     // Optional audio & preview CLI hooks
     virtual void SetAudioSystemPaused(bool /*paused*/) {}

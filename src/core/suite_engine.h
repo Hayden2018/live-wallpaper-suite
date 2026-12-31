@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,9 @@ public:
     IWallpaperScene* ActiveScene() { return m_activeScene.get(); }
     const IWallpaperScene* ActiveScene() const { return m_activeScene.get(); }
     SceneId ActiveSceneId() const { return m_activeSceneId; }
+
+    // Thread-safe drag hit-test safe across scene switches and DXGI TDR RecoverDevice()
+    bool HitTestSwallowDrag(float u, float v, int screenW, int screenH) const;
 
     uint32_t Width() const { return m_width; }
     uint32_t Height() const { return m_height; }
@@ -86,6 +90,7 @@ private:
     SceneId m_activeSceneId = SceneId::LakesideCampfire;
     SceneParams m_lastParams{};
     bool m_lastAudioPaused = false;
+    mutable std::mutex m_sceneMutex;
     std::unique_ptr<IWallpaperScene> m_activeScene;
     uint64_t m_frameCount = 0;
 };

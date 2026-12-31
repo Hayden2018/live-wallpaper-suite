@@ -121,15 +121,25 @@ bool SuiteEngine::Init(HWND hwnd, uint32_t width, uint32_t height,
     return true;
 }
 
+bool SuiteEngine::HitTestSwallowDrag(float u, float v, int screenW, int screenH) const {
+    std::lock_guard<std::mutex> lock(m_sceneMutex);
+    return m_activeScene ? m_activeScene->HitTestSwallowDrag(u, v, screenW, screenH) : false;
+}
+
 bool SuiteEngine::SwitchScene(SceneId id, const SceneParams& params, bool audioSystemPaused) {
     if (!m_device || !m_context) return false;
     auto t0 = std::chrono::steady_clock::now();
 
-    if (m_activeScene) {
+    std::unique_ptr<IWallpaperScene> oldScene;
+    {
+        std::lock_guard<std::mutex> lock(m_sceneMutex);
+        oldScene = std::move(m_activeScene);
+    }
+    if (oldScene) {
         m_context->ClearState();
         m_context->Flush();
-        m_activeScene->Shutdown();
-        m_activeScene.reset();
+        oldScene->Shutdown();
+        oldScene.reset();
     }
 
     auto next = CreateSceneById(id);
@@ -164,7 +174,10 @@ bool SuiteEngine::SwitchScene(SceneId id, const SceneParams& params, bool audioS
     }
 
     next->ApplyParams(effective, audioSystemPaused);
-    m_activeScene = std::move(next);
+    {
+        std::lock_guard<std::mutex> lock(m_sceneMutex);
+        m_activeScene = std::move(next);
+    }
     m_activeSceneId = id;
     m_lastParams = effective;
     m_lastAudioPaused = audioSystemPaused;
@@ -301,13 +314,18 @@ bool SuiteEngine::RecoverDevice(const SceneParams& activeParams, bool audioSyste
 }
 
 void SuiteEngine::Shutdown() {
-    if (m_activeScene) {
+    std::unique_ptr<IWallpaperScene> oldScene;
+    {
+        std::lock_guard<std::mutex> lock(m_sceneMutex);
+        oldScene = std::move(m_activeScene);
+    }
+    if (oldScene) {
         if (m_context) {
             m_context->ClearState();
             m_context->Flush();
         }
-        m_activeScene->Shutdown();
-        m_activeScene.reset();
+        oldScene->Shutdown();
+        oldScene.reset();
     }
     m_dcompVisual.Reset();
     m_dcompTarget.Reset();

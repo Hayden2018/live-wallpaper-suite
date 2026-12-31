@@ -1,0 +1,11 @@
+#include "scenes/moonlit_sea/resources.h"
+
+IDR_MOONLIT_HLSL_COMMON         RCDATA "../shaders/moonlit_sea/common.hlsli"
+IDR_MOONLIT_HLSL_SKY_CACHE      RCDATA "../shaders/moonlit_sea/sky_cache.hlsl"
+IDR_MOONLIT_HLSL_OCEAN          RCDATA "../shaders/moonlit_sea/moonlit_sea.hlsl"
+IDR_MOONLIT_HLSL_COMPOSITE      RCDATA "../shaders/moonlit_sea/composite.hlsl"
+
+IDR_MOONLIT_CSO_VS_QUAD         RCDATA "moonlit_vs_quad.cso"
+IDR_MOONLIT_CSO_PS_SKY_CACHE    RCDATA "moonlit_ps_sky_cache.cso"
+IDR_MOONLIT_CSO_PS_OCEAN        RCDATA "moonlit_ps_ocean.cso"
+IDR_MOONLIT_CSO_PS_COMPOSITE    RCDATA "moonlit_ps_composite.cso"

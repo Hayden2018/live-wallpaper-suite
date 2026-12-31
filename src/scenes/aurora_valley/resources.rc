@@ -1,0 +1,15 @@
+#include "scenes/aurora_valley/resources.h"
+
+IDR_AURORA_HLSL_COMMON          RCDATA "../shaders/aurora_valley/common.hlsli"
+IDR_AURORA_HLSL_SKY             RCDATA "../shaders/aurora_valley/aurora_sky.hlsl"
+IDR_AURORA_HLSL_VALLEY          RCDATA "../shaders/aurora_valley/valley_scene.hlsl"
+IDR_AURORA_HLSL_POST            RCDATA "../shaders/aurora_valley/post.hlsl"
+
+IDR_AURORA_CSO_VS_FULLSCREEN    RCDATA "aurora_vs_fullscreen.cso"
+IDR_AURORA_CSO_PS_SKY_ENV       RCDATA "aurora_ps_sky_env.cso"
+IDR_AURORA_CSO_PS_AURORA_SKY    RCDATA "aurora_ps_aurora_sky.cso"
+IDR_AURORA_CSO_PS_VALLEY_BAKE   RCDATA "aurora_ps_valley_bake.cso"
+IDR_AURORA_CSO_PS_VALLEY_DYN    RCDATA "aurora_ps_valley_dyn.cso"
+IDR_AURORA_CSO_PS_BRIGHTPASS    RCDATA "aurora_ps_brightpass.cso"
+IDR_AURORA_CSO_PS_BLUR          RCDATA "aurora_ps_blur.cso"
+IDR_AURORA_CSO_PS_COMPOSITE     RCDATA "aurora_ps_composite.cso"

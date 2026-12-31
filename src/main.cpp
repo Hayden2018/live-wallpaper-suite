@@ -147,9 +147,11 @@ bool IsAudioSystemPaused(const AppState& app) {
 }
 
 void SyncAudioPauseState(AppState& app) {
+    bool sysPaused = IsAudioSystemPaused(app);
     if (auto* sc = app.engine.ActiveScene()) {
-        sc->SetAudioSystemPaused(IsAudioSystemPaused(app));
+        sc->SetAudioSystemPaused(sysPaused);
     }
+    app.desktopInput.SetEnabled(!sysPaused && !app.recoveryPending);
 }
 
 void BindDesktopInputToActiveScene(AppState& app) {
@@ -158,13 +160,13 @@ void BindDesktopInputToActiveScene(AppState& app) {
         app.desktopInput.SetSceneHooks(nullptr, false, false);
         return;
     }
-    IWallpaperScene* rawPtr = sc;
     app.desktopInput.SetSceneHooks(
-        [rawPtr](float u, float v, int sw, int sh) {
-            return rawPtr->HitTestSwallowDrag(u, v, sw, sh);
+        [&app](float u, float v, int sw, int sh) {
+            return app.engine.HitTestSwallowDrag(u, v, sw, sh);
         },
         sc->WantsWheel(),
         sc->WantsHover());
+    app.desktopInput.SetEnabled(!IsAudioSystemPaused(app) && !app.recoveryPending);
 }
 
 bool SwitchToScene(AppState& app, SceneId newId, bool saveGeneral) {
@@ -499,11 +501,13 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         return 0;
 
     case WM_SUITE_DESKTOP_INPUT:
-        if (app && !app->userPaused && !app->sessionLocked && !app->displayOff) {
+        if (app) {
             std::vector<DesktopInputEvent> events;
             app->desktopInput.DrainEvents(events);
-            for (const auto& ev : events) {
-                DispatchInputEvent(*app, ev);
+            if (!app->userPaused && !app->sessionLocked && !app->displayOff && !app->recoveryPending) {
+                for (const auto& ev : events) {
+                    DispatchInputEvent(*app, ev);
+                }
             }
         }
         return 0;
@@ -863,7 +867,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         },
         [&app](const std::string& actionKey) {
             if (auto* sc = app.engine.ActiveScene()) {
-                sc->OnAction(actionKey);
+                bool dirty = false;
+                sc->OnAction(actionKey, app.activeParams, dirty);
+                if (dirty) {
+                    SaveSceneParams(app.iniPath, sc->Descriptor(), app.activeParams);
+                    app.flyout.UpdateDynamicState(app.activeParams, sc->IsAudioAutoMuted());
+                }
                 ArmWaitTimer(app.frameTimer, 1);
             }
         });
