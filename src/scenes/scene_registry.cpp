@@ -28,6 +28,9 @@ bool IsSceneAvailable(SceneId id) {
 #ifdef SUITE_HAS_LAKESIDE_CAMPFIRE
     case SceneId::LakesideCampfire: return true;
 #endif
+#ifdef SUITE_HAS_FIREWORKS
+    case SceneId::Fireworks:        return true;
+#endif
     default:                        return false;
     }
 }
@@ -69,6 +72,9 @@ std::unique_ptr<IWallpaperScene> CreateSceneById(SceneId id) {
 #endif
 #ifdef SUITE_HAS_LAKESIDE_CAMPFIRE
     case SceneId::LakesideCampfire: return CreateLakesideCampfireScene();
+#endif
+#ifdef SUITE_HAS_FIREWORKS
+    case SceneId::Fireworks:        return CreateFireworksScene();
 #endif
     default:                        return nullptr;
     }

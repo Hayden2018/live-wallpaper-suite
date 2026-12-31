@@ -15,6 +15,7 @@
 //   1400..1499 : aurora_valley
 //   1500..1599 : rainy_window
 //   1600..1699 : lakeside_campfire
+//   1700..1799 : fireworks
 
 #define IDI_APP_ICON             101
 #define IDR_ASSET_MOON_NASA_JPG  201
@@ -27,3 +28,4 @@
 #define IDR_BASE_AURORA_VALLEY     1400
 #define IDR_BASE_RAINY_WINDOW      1500
 #define IDR_BASE_LAKESIDE_CAMPFIRE 1600
+#define IDR_BASE_FIREWORKS         1700

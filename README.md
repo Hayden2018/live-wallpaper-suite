@@ -1,8 +1,8 @@
 # Live Wallpaper Suite
 
-A standalone **Windows 10/11 C++20 / Win32 / Direct3D 11** 7-in-1 dynamic desktop wallpaper suite compiled into a single zero-dependency executable (`LiveWallpaperSuite.exe`, static `-MT` CRT, all 70+ HLSL shaders precompiled to `/O3` DXBC `.cso` at build time and embedded as `RCDATA`).
+A standalone **Windows 10/11 C++20 / Win32 / Direct3D 11** 8-in-1 dynamic desktop wallpaper suite compiled into a single zero-dependency executable (`LiveWallpaperSuite.exe`, static `-MT` CRT, all 78 HLSL shaders precompiled to `/O3` DXBC `.cso` at build time and embedded as `RCDATA`).
 
-## Included Wallpapers (7)
+## Included Wallpapers (8)
 
 | ID | Name | Highlights & Interactions |
 |---|---|---|
@@ -13,9 +13,10 @@ A standalone **Windows 10/11 C++20 / Win32 / Direct3D 11** 7-in-1 dynamic deskto
 | `aurora_valley` | **Aurora Valley** | Cached 3-MRT 3D snow-mantled alpine massif, snow-dusted 3D spruce forest, meandering S-curve glacial river, volumetric drifting valley mist, 3 aurora palettes, single-click bare sky aurora excitation (`< 1.4 ms` GPU @ 1080p) |
 | `rainy_window` | **Rainy Window** | 5-pass HDR neon bokeh cityscape (adjustable Bokeh Size), 16-strip GPU-binned refracting plano-convex raindrops, glass mist, Tokyo Neon / Warm Amber / Midnight Blue moods, click-to-add-raindrops, stereo rain-on-glass audio |
 | `lakeside_campfire` | **Campfire** | 68-step curl-turbulence volumetric flames, alligator-charred logs, 1024×1024 wet/dry PBR river shingle, Milky Way / Moonlit (horizontal-draggable NASA Moon + slender lake reflection) / Faint Aurora moods, lake click ripple, single-click sky meteor, crackling fire + lake audio |
+| `fireworks` | **Fireworks** | 3 iconic skylines — **Sydney** (Harbour Bridge + Opera House), **Hong Kong** (Bank of China Tower + Two IFC + HKCEC + Victoria Peak), and **Paris** (golden Eiffel Tower + Arc de Triomphe + Seine) — with GPU-instanced 3D ballistic HDR shells (Chrysanthemum, Golden Willow, Dual-Core Peony, Palm Strobe, Crackling Crossette), firelit smoke, dynamic flash rim-lighting & water reflections, single-click sky launch, stereo burst & crackle audio |
 
 ## Features
-- **Instant Scene Switching:** Windows 11 Acrylic + Direct2D Fluent tray flyout with a **2-row 7-pill switcher grid** and dynamically generated per-scene controls (plus right-click tray menu). Switching tears down outgoing scene GPU & audio resources cleanly inside one shared D3D11 device/swapchain.
+- **Instant Scene Switching:** Windows 11 Acrylic + Direct2D Fluent tray flyout with a symmetrical **4×2 (8-pill) switcher grid** and dynamically generated per-scene controls (plus right-click tray menu). Switching tears down outgoing scene GPU & audio resources cleanly inside one shared D3D11 device/swapchain.
 - **Sub-300 ms Cold Startup:** All shaders are precompiled at build time with `fxc.exe /O3 /Ges /Qstrip_reflect /Qstrip_debug` into embedded `.cso` RCDATA (with live disk `Reload Shaders` fallback).
 - **0% GPU/Audio When Idle:** Automatically pauses rendering and stops/resets WASAPI audio when the desktop is covered by a maximized window, locked, display-off, or muted, and auto-ducks when another app plays audio.
 - **Native Desktop Priority:** `WH_MOUSE_LL` + Windows MSAA icon priority leaves desktop icons, Explorer's marquee selection box, and `Ctrl+Scroll` icon resizing 100% untouched.
@@ -33,12 +34,12 @@ Output: `build\LiveWallpaperSuite.exe` (100% standalone — runs anywhere withou
 
 ## CLI Flags
 
-- `--scene=<id>` — launch or preview a specific scene (`moonlit_sea`, `koi_pond`, `solar_system`, `black_hole`, `aurora_valley`, `rainy_window`, `lakeside_campfire`)
+- `--scene=<id>` — launch or preview a specific scene (`moonlit_sea`, `koi_pond`, `solar_system`, `black_hole`, `aurora_valley`, `rainy_window`, `lakeside_campfire`, `fireworks`)
 - `--windowed` — run in a normal resizable window instead of attaching to the desktop
 - `--duration=<sec>` — exit cleanly after `<sec>` seconds (useful for smoke tests)
 - `--sound=off` — force all scene audio off
 - `--fps=<24|30|60>` / `--scale=<0.25..1.0>` — override frame rate or internal render scale
-- `--render-preview=<WxH>,<timeSec>,<out.png>` — render a headless PNG preview for `--scene=<id>` (plus scene-specific preview flags such as `--mood=`, `--palette=`, `--theme=`, `--bokeh=`, `--pitch=`, `--moon-x=`, `--ripple`, `--meteor`)
+- `--render-preview=<WxH>,<timeSec>,<out.png>` — render a headless PNG preview for `--scene=<id>` (plus scene-specific preview flags such as `--city=`, `--mood=`, `--palette=`, `--theme=`, `--bokeh=`, `--pitch=`, `--moon-x=`, `--ripple`, `--meteor`)
 - `--test-switch-all` — automated self-test switching through all compiled scenes twice inside a single shared D3D11 device
 - `--log` — write startup & scene-switch timings to `live_wallpaper_suite.log`
 

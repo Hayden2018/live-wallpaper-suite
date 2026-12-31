@@ -17,7 +17,7 @@
 
 namespace suite {
 
-// Canonical 7-scene order (matches 2-row pill grid: 4 top + 3 bottom)
+// Canonical 8-scene order (matches symmetrical 4x2 pill grid: 4 top + 4 bottom)
 enum class SceneId : int {
     MoonlitSea       = 0,
     KoiPond          = 1,
@@ -26,7 +26,8 @@ enum class SceneId : int {
     AuroraValley     = 4,
     RainyWindow      = 5,
     LakesideCampfire = 6,
-    Count            = 7
+    Fireworks        = 7,
+    Count            = 8
 };
 
 inline const char* SceneIdToKey(SceneId id) {
@@ -38,6 +39,7 @@ inline const char* SceneIdToKey(SceneId id) {
     case SceneId::AuroraValley:     return "aurora_valley";
     case SceneId::RainyWindow:      return "rainy_window";
     case SceneId::LakesideCampfire: return "lakeside_campfire";
+    case SceneId::Fireworks:        return "fireworks";
     default:                        return "lakeside_campfire";
     }
 }
@@ -51,6 +53,7 @@ inline const wchar_t* SceneIdToShortLabel(SceneId id) {
     case SceneId::AuroraValley:     return L"Aurora Valley";
     case SceneId::RainyWindow:      return L"Rainy Window";
     case SceneId::LakesideCampfire: return L"Campfire";
+    case SceneId::Fireworks:        return L"Fireworks";
     default:                        return L"Wallpaper";
     }
 }

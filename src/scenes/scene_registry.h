@@ -35,6 +35,9 @@ std::unique_ptr<IWallpaperScene> CreateRainyWindowScene();
 #ifdef SUITE_HAS_LAKESIDE_CAMPFIRE
 std::unique_ptr<IWallpaperScene> CreateLakesideCampfireScene();
 #endif
+#ifdef SUITE_HAS_FIREWORKS
+std::unique_ptr<IWallpaperScene> CreateFireworksScene();
+#endif
 
 bool IsSceneAvailable(SceneId id);
 SceneId GetDefaultAvailableSceneId();

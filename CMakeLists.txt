@@ -53,6 +53,7 @@ set(SUITE_SCENE_IDS
     aurora_valley
     rainy_window
     lakeside_campfire
+    fireworks
 )
 foreach(sid IN LISTS SUITE_SCENE_IDS)
     if(EXISTS "${CMAKE_SOURCE_DIR}/src/scenes/${sid}/scene.cmake")

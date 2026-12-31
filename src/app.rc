@@ -33,6 +33,10 @@ IDR_ASSET_MOON_NASA_JPG  RCDATA "../assets/moon_nasa.jpg"
 #include "scenes/lakeside_campfire/resources.rc"
 #endif
 
+#ifdef SUITE_HAS_FIREWORKS
+#include "scenes/fireworks/resources.rc"
+#endif
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 1,0,0,0
  PRODUCTVERSION 1,0,0,0

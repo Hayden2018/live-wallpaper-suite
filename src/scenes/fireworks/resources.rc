@@ -1,0 +1,15 @@
+#include "scenes/fireworks/resources.h"
+
+IDR_FIREWORKS_HLSL_COMMON       RCDATA "../shaders/fireworks/common.hlsli"
+IDR_FIREWORKS_HLSL_SKYLINE      RCDATA "../shaders/fireworks/skyline.hlsl"
+IDR_FIREWORKS_HLSL_PARTICLES    RCDATA "../shaders/fireworks/particles.hlsl"
+IDR_FIREWORKS_HLSL_POST         RCDATA "../shaders/fireworks/post.hlsl"
+
+IDR_FIREWORKS_CSO_VS_FULLSCREEN RCDATA "fireworks_vs_fullscreen.cso"
+IDR_FIREWORKS_CSO_PS_SKYLINE    RCDATA "fireworks_ps_skyline.cso"
+IDR_FIREWORKS_CSO_VS_PARTICLES  RCDATA "fireworks_vs_particles.cso"
+IDR_FIREWORKS_CSO_PS_SPARKS     RCDATA "fireworks_ps_sparks.cso"
+IDR_FIREWORKS_CSO_PS_SMOKE      RCDATA "fireworks_ps_smoke.cso"
+IDR_FIREWORKS_CSO_PS_BRIGHTPASS RCDATA "fireworks_ps_brightpass.cso"
+IDR_FIREWORKS_CSO_PS_BLUR       RCDATA "fireworks_ps_blur.cso"
+IDR_FIREWORKS_CSO_PS_COMPOSITE  RCDATA "fireworks_ps_composite.cso"
