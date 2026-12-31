@@ -1,0 +1,10 @@
+build/
+build-*/
+out/
+.vs/
+*.user
+*.suo
+*.log
+settings.ini
+*.png
+*.running.exe

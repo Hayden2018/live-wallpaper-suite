@@ -1,0 +1,67 @@
+#include <winver.h>
+#include "resource.h"
+
+IDI_APP_ICON             ICON   "../assets/app_icon.ico"
+IDR_ASSET_MOON_NASA_JPG  RCDATA "../assets/moon_nasa.jpg"
+
+// Collision-free per-scene embedded .cso & .hlsl RCDATA blocks
+#ifdef SUITE_HAS_MOONLIT_SEA
+#include "scenes/moonlit_sea/resources.rc"
+#endif
+
+#ifdef SUITE_HAS_KOI_POND
+#include "scenes/koi_pond/resources.rc"
+#endif
+
+#ifdef SUITE_HAS_SOLAR_SYSTEM
+#include "scenes/solar_system/resources.rc"
+#endif
+
+#ifdef SUITE_HAS_BLACK_HOLE
+#include "scenes/black_hole/resources.rc"
+#endif
+
+#ifdef SUITE_HAS_AURORA_VALLEY
+#include "scenes/aurora_valley/resources.rc"
+#endif
+
+#ifdef SUITE_HAS_RAINY_WINDOW
+#include "scenes/rainy_window/resources.rc"
+#endif
+
+#ifdef SUITE_HAS_LAKESIDE_CAMPFIRE
+#include "scenes/lakeside_campfire/resources.rc"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "Hayden2018"
+            VALUE "FileDescription",  "Live Wallpaper Suite — 7-in-1 Procedural Direct3D 11 Dynamic Wallpapers"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "LiveWallpaperSuite"
+            VALUE "LegalCopyright",   "Copyright (c) 2027 Hayden2018 (MIT License)"
+            VALUE "OriginalFilename", "LiveWallpaperSuite.exe"
+            VALUE "ProductName",      "Live Wallpaper Suite"
+            VALUE "ProductVersion",   "1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
