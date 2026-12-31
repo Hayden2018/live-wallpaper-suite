@@ -476,6 +476,12 @@ public:
         m_waveAccum = 0.0f;
         m_rainAccum = 0.0f;
         m_previewSplashFeed = false;
+        m_benchGpu = false;
+        m_bedCacheDirty = true;
+        m_cachedBedW = 0;
+        m_cachedBedH = 0;
+        m_cachedBedFloorStyle = -1;
+        m_cachedBedMood = -1;
 
         ReadParams(initialParams);
 
@@ -591,6 +597,8 @@ public:
                 params.Set("RainIntensity", Clamp01(static_cast<float>(_wtof(a.substr(7).c_str()))));
             } else if (a == L"--splash" || a == L"--feed") {
                 m_previewSplashFeed = true;
+            } else if (a == L"--bench-gpu") {
+                m_benchGpu = true;
             }
         }
     }
@@ -611,6 +619,10 @@ public:
                          float dtSec, float /*elapsedSec*/) override {
         if (!m_context || !backBufferRtv || !m_vsBed) return;
         StepSimulation(dtSec);
+        if (m_benchGpu) {
+            m_benchGpu = false;
+            RunGpuTimestampBenchmark(backBufferRtv, outW, outH, m_simTime);
+        }
         RenderScenePasses(backBufferRtv, outW, outH, m_simTime);
     }
 
@@ -632,14 +644,16 @@ public:
         m_cbObject.Reset();
         m_cbFrame.Reset();
         m_ilProp.Reset(); m_ilPad.Reset(); m_ilWater.Reset(); m_ilKoi.Reset(); m_ilBed.Reset();
-        m_psDofBlur.Reset(); m_psProp.Reset(); m_psPad.Reset(); m_psWater.Reset(); m_psKoi.Reset(); m_psBed.Reset();
-        m_vsDofBlur.Reset(); m_vsProp.Reset(); m_vsPad.Reset(); m_vsWater.Reset(); m_vsKoi.Reset(); m_vsBed.Reset();
+        m_psBedDyn.Reset(); m_psDofBlur.Reset(); m_psProp.Reset(); m_psPad.Reset(); m_psWater.Reset(); m_psKoi.Reset(); m_psBed.Reset();
+        m_vsBedDyn.Reset(); m_vsDofBlur.Reset(); m_vsProp.Reset(); m_vsPad.Reset(); m_vsWater.Reset(); m_vsKoi.Reset(); m_vsBed.Reset();
         m_rippleSrv.Reset(); m_rippleTex.Reset();
         m_mainDepthSrv.Reset(); m_mainDsv.Reset(); m_mainDepthTex.Reset();
         m_underwaterDepthSrv.Reset(); m_underwaterDsv.Reset(); m_underwaterDepthTex.Reset();
         m_underwaterSrv.Reset(); m_underwaterRtv.Reset(); m_underwaterTex.Reset();
+        m_bedCacheSrv.Reset(); m_bedCacheRtv.Reset(); m_bedCacheTex.Reset();
         m_bedBlurHSrv.Reset(); m_bedBlurHRtv.Reset(); m_bedBlurHTex.Reset();
         m_bedRawSrv.Reset(); m_bedRawRtv.Reset(); m_bedRawTex.Reset();
+        m_bedCacheDirty = true;
         m_device = nullptr;
         m_context = nullptr;
     }
@@ -698,8 +712,13 @@ private:
     }
 
     void ReadParams(const SceneParams& p) {
-        m_mood           = std::clamp(p.GetInt("LightingMood", 0), 0, 2);
-        m_floorStyle     = std::clamp(p.GetInt("FloorStyle", 0), 0, 1);
+        int nextMood       = std::clamp(p.GetInt("LightingMood", 0), 0, 2);
+        int nextFloorStyle = std::clamp(p.GetInt("FloorStyle", 0), 0, 1);
+        if (nextMood != m_mood || nextFloorStyle != m_floorStyle) {
+            m_bedCacheDirty = true;
+        }
+        m_mood           = nextMood;
+        m_floorStyle     = nextFloorStyle;
         m_fishDensity    = Clamp01(p.Get("FishDensity", 0.47f));
         m_lilyPadDensity = Clamp01(p.Get("LilyPadDensity", 0.50f));
         m_rainIntensity  = Clamp01(p.Get("RainIntensity", 0.0f));
@@ -781,9 +800,11 @@ private:
 
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_bedRawTex, m_bedRawRtv, m_bedRawSrv)) return false;
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_bedBlurHTex, m_bedBlurHRtv, m_bedBlurHSrv)) return false;
+        if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_bedCacheTex, m_bedCacheRtv, m_bedCacheSrv)) return false;
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_underwaterTex, m_underwaterRtv, m_underwaterSrv)) return false;
         if (!CreateDepthTarget(m_device, m_sceneWidth, m_sceneHeight, m_underwaterDepthTex, m_underwaterDsv, m_underwaterDepthSrv)) return false;
         if (!CreateDepthTarget(m_device, m_width, m_height, m_mainDepthTex, m_mainDsv, m_mainDepthSrv)) return false;
+        m_bedCacheDirty = true;
         return true;
     }
 
@@ -802,8 +823,11 @@ private:
         if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_PS_PAD,   p(L"flora.hlsl"),    IDR_KOI_HLSL_FLORA,    kCommon, "flora.hlsl",    "PSLilyPad", m_psPad))         return false;
         if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_VS_PROP,  p(L"flora.hlsl"),    IDR_KOI_HLSL_FLORA,    kCommon, "flora.hlsl",    "VSProp",    m_vsProp,  &prVs)) return false;
         if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_PS_PROP,  p(L"flora.hlsl"),    IDR_KOI_HLSL_FLORA,    kCommon, "flora.hlsl",    "PSProp",    m_psProp))        return false;
-        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_VS_DOF,   p(L"dof_blur.hlsl"), IDR_KOI_HLSL_DOF_BLUR, kCommon, "dof_blur.hlsl", "VSMain",    m_vsDofBlur))     return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_PS_DOF,   p(L"dof_blur.hlsl"), IDR_KOI_HLSL_DOF_BLUR, kCommon, "dof_blur.hlsl", "PSMain",    m_psDofBlur))     return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_VS_DOF,     p(L"dof_blur.hlsl"),    IDR_KOI_HLSL_DOF_BLUR, kCommon, "dof_blur.hlsl",    "VSMain", m_vsDofBlur)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_PS_DOF,     p(L"dof_blur.hlsl"),    IDR_KOI_HLSL_DOF_BLUR, kCommon, "dof_blur.hlsl",    "PSMain", m_psDofBlur)) return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_VS_BED_DYN, p(L"bed_dynamic.hlsl"), IDR_KOI_HLSL_BED_DYN,  kCommon, "bed_dynamic.hlsl", "VSMain", m_vsBedDyn))  return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_KOI_CSO_PS_BED_DYN, p(L"bed_dynamic.hlsl"), IDR_KOI_HLSL_BED_DYN,  kCommon, "bed_dynamic.hlsl", "PSMain", m_psBedDyn))  return false;
+        m_bedCacheDirty = true;
 
         const D3D11_INPUT_ELEMENT_DESC bedElem[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -1907,62 +1931,98 @@ private:
         m_context->PSSetConstantBuffers(0, 2, cbs);
         m_context->PSSetSamplers(0, 1, &samp);
 
-        // PASS 1: Riverbed + Optical DoF Blur + Razor-Sharp 3D Koi
+        // PASS 1: Cached Static DoF Riverbed + Fast Dynamic Caustics/Shadows + Razor-Sharp 3D Koi
         {
             updateFrameCB(m_sceneWidth, m_sceneHeight);
             D3D11_VIEWPORT vp{0, 0, static_cast<float>(m_sceneWidth), static_cast<float>(m_sceneHeight), 0, 1};
-            const float clearCol[4] = {mood.scatter[0], mood.scatter[1], mood.scatter[2], 1.0f};
             m_context->RSSetViewports(1, &vp);
 
-            ID3D11RenderTargetView* rawRtv = m_bedRawRtv.Get();
-            m_context->PSSetShaderResources(0, 2, nullSrvs);
-            m_context->OMSetRenderTargets(1, &rawRtv, m_underwaterDsv.Get());
-            m_context->ClearRenderTargetView(rawRtv, clearCol);
-            m_context->ClearDepthStencilView(m_underwaterDsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-            m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+            const bool needBedBake = m_bedCacheDirty
+                || m_cachedBedW != m_sceneWidth
+                || m_cachedBedH != m_sceneHeight
+                || m_cachedBedFloorStyle != m_floorStyle
+                || m_cachedBedMood != m_mood;
 
-            ID3D11ShaderResourceView* ripSrv = m_rippleSrv.Get();
-            m_context->IASetInputLayout(m_ilBed.Get());
-            m_context->VSSetShader(m_vsBed.Get(), nullptr, 0);
-            m_context->PSSetShader(m_psBed.Get(), nullptr, 0);
-            m_context->PSSetShaderResources(1, 1, &ripSrv);
-            bindMesh(m_bedFloorMesh);
-            m_context->DrawIndexed(m_bedFloorMesh.indexCount, 0, 0);
-            if (m_floorStyle == 1) {
-                bindMesh(m_bouldersMesh);
-                m_context->DrawIndexed(m_bouldersMesh.indexCount, 0, 0);
-            }
-
-            // Separable 9-tap Optical Depth-of-Field Blur
-            float resScale = static_cast<float>(m_sceneHeight) / 1080.0f;
-            float blurTapPx = ((m_floorStyle == 1) ? 2.45f : 1.75f) * resScale;
-
-            m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
-            m_context->IASetInputLayout(nullptr);
-            m_context->VSSetShader(m_vsDofBlur.Get(), nullptr, 0);
-            m_context->PSSetShader(m_psDofBlur.Get(), nullptr, 0);
-
-            {
-                ID3D11RenderTargetView* hRtv = m_bedBlurHRtv.Get();
-                ID3D11ShaderResourceView* src = m_bedRawSrv.Get();
+            if (needBedBake) {
+                const float clearBed[4] = {mood.scatter[0], mood.scatter[1], mood.scatter[2], -1.52f};
+                ID3D11RenderTargetView* rawRtv = m_bedRawRtv.Get();
                 m_context->PSSetShaderResources(0, 2, nullSrvs);
-                m_context->OMSetRenderTargets(1, &hRtv, nullptr);
-                m_context->PSSetShaderResources(0, 1, &src);
-                ObjectCBData blurCb{};
-                blurCb.posScale[0] = blurTapPx / static_cast<float>(m_sceneWidth);
-                setObjCB(blurCb);
-                m_context->Draw(3, 0);
+                m_context->OMSetRenderTargets(1, &rawRtv, m_underwaterDsv.Get());
+                m_context->ClearRenderTargetView(rawRtv, clearBed);
+                m_context->ClearDepthStencilView(m_underwaterDsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
+                m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+
+                m_context->IASetInputLayout(m_ilBed.Get());
+                m_context->VSSetShader(m_vsBed.Get(), nullptr, 0);
+                m_context->PSSetShader(m_psBed.Get(), nullptr, 0);
+                bindMesh(m_bedFloorMesh);
+                m_context->DrawIndexed(m_bedFloorMesh.indexCount, 0, 0);
+                if (m_floorStyle == 1) {
+                    bindMesh(m_bouldersMesh);
+                    m_context->DrawIndexed(m_bouldersMesh.indexCount, 0, 0);
+                }
+
+                // Separable 9-tap Optical Depth-of-Field Blur -> cached in m_bedCacheTex (RGBA16F)
+                float resScale = static_cast<float>(m_sceneHeight) / 1080.0f;
+                float blurTapPx = ((m_floorStyle == 1) ? 2.45f : 1.75f) * resScale;
+
+                m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
+                m_context->IASetInputLayout(nullptr);
+                m_context->VSSetShader(m_vsDofBlur.Get(), nullptr, 0);
+                m_context->PSSetShader(m_psDofBlur.Get(), nullptr, 0);
+
+                {
+                    ID3D11RenderTargetView* hRtv = m_bedBlurHRtv.Get();
+                    ID3D11ShaderResourceView* src = m_bedRawSrv.Get();
+                    m_context->PSSetShaderResources(0, 2, nullSrvs);
+                    m_context->OMSetRenderTargets(1, &hRtv, nullptr);
+                    m_context->PSSetShaderResources(0, 1, &src);
+                    ObjectCBData blurCb{};
+                    blurCb.posScale[0] = blurTapPx / static_cast<float>(m_sceneWidth);
+                    setObjCB(blurCb);
+                    m_context->Draw(3, 0);
+                }
+
+                {
+                    ID3D11RenderTargetView* cRtv = m_bedCacheRtv.Get();
+                    ID3D11ShaderResourceView* src = m_bedBlurHSrv.Get();
+                    m_context->PSSetShaderResources(0, 2, nullSrvs);
+                    m_context->OMSetRenderTargets(1, &cRtv, nullptr);
+                    m_context->PSSetShaderResources(0, 1, &src);
+                    ObjectCBData blurCb{};
+                    blurCb.posScale[1] = blurTapPx / static_cast<float>(m_sceneHeight);
+                    setObjCB(blurCb);
+                    m_context->Draw(3, 0);
+                    m_context->PSSetShaderResources(0, 2, nullSrvs);
+                }
+
+                m_bedCacheDirty = false;
+                m_cachedBedW = m_sceneWidth;
+                m_cachedBedH = m_sceneHeight;
+                m_cachedBedFloorStyle = m_floorStyle;
+                m_cachedBedMood = m_mood;
             }
 
+            // Every-frame dynamic bed pass: 1 fullscreen triangle reading m_bedCacheTex
+            // and applying ONLY dynamic underwater caustics + koi/pad shadows
             {
                 ID3D11RenderTargetView* uRtv = m_underwaterRtv.Get();
-                ID3D11ShaderResourceView* src = m_bedBlurHSrv.Get();
+                ID3D11ShaderResourceView* srvs[2] = {m_bedCacheSrv.Get(), m_rippleSrv.Get()};
                 m_context->PSSetShaderResources(0, 2, nullSrvs);
+                m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
+                m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
                 m_context->OMSetRenderTargets(1, &uRtv, nullptr);
-                m_context->PSSetShaderResources(0, 1, &src);
-                ObjectCBData blurCb{};
-                blurCb.posScale[1] = blurTapPx / static_cast<float>(m_sceneHeight);
-                setObjCB(blurCb);
+                m_context->IASetInputLayout(nullptr);
+                m_context->VSSetShader(m_vsBedDyn.Get(), nullptr, 0);
+                m_context->PSSetShader(m_psBedDyn.Get(), nullptr, 0);
+                m_context->PSSetShaderResources(0, 2, srvs);
+
+                const float tanHalfFov = std::tan(0.65f * 0.5f);
+                ObjectCBData dynCb{};
+                dynCb.posScale[0] = tanHalfFov * aspect;
+                dynCb.posScale[1] = tanHalfFov;
+                dynCb.posScale[2] = m_eye[2];
+                setObjCB(dynCb);
                 m_context->Draw(3, 0);
                 m_context->PSSetShaderResources(0, 2, nullSrvs);
             }
@@ -2082,6 +2142,59 @@ private:
         }
     }
 
+    void RunGpuTimestampBenchmark(ID3D11RenderTargetView* targetRtv, uint32_t outW, uint32_t outH, float elapsedSec) {
+        D3D11_QUERY_DESC dqDesc{};
+        dqDesc.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+        D3D11_QUERY_DESC tsDesc{};
+        tsDesc.Query = D3D11_QUERY_TIMESTAMP;
+
+        ComPtr<ID3D11Query> qDisjoint, qStart, qEnd;
+        if (FAILED(m_device->CreateQuery(&dqDesc, &qDisjoint)) ||
+            FAILED(m_device->CreateQuery(&tsDesc, &qStart)) ||
+            FAILED(m_device->CreateQuery(&tsDesc, &qEnd))) {
+            return;
+        }
+
+        auto measureBatch = [&](int warmup, int iters, bool forceBake) -> double {
+            std::vector<double> samples;
+            samples.reserve(static_cast<size_t>(iters));
+            for (int i = 0; i < warmup + iters; ++i) {
+                if (forceBake) m_bedCacheDirty = true;
+                m_context->Begin(qDisjoint.Get());
+                m_context->End(qStart.Get());
+                RenderScenePasses(targetRtv, outW, outH, elapsedSec + static_cast<float>(i) * (1.0f / 60.0f));
+                m_context->End(qEnd.Get());
+                m_context->End(qDisjoint.Get());
+                m_context->Flush();
+
+                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
+                while (m_context->GetData(qDisjoint.Get(), &disjoint, sizeof(disjoint), 0) == S_FALSE) {
+                    Sleep(0);
+                }
+                UINT64 t0 = 0, t1 = 0;
+                while (m_context->GetData(qStart.Get(), &t0, sizeof(t0), 0) == S_FALSE) { Sleep(0); }
+                while (m_context->GetData(qEnd.Get(),   &t1, sizeof(t1), 0) == S_FALSE) { Sleep(0); }
+
+                if (i >= warmup && !disjoint.Disjoint && disjoint.Frequency > 0) {
+                    double ms = static_cast<double>(t1 - t0) * 1000.0 / static_cast<double>(disjoint.Frequency);
+                    samples.push_back(ms);
+                }
+            }
+            if (samples.empty()) return -1.0;
+            std::sort(samples.begin(), samples.end());
+            return samples[samples.size() / 2];
+        };
+
+        // Measure steady-state cached frames vs uncached bake-every-frame
+        double cachedMedianMs = measureBatch(10, 60, false);
+        double bakeMedianMs   = measureBatch(3,  15, true);
+
+        wchar_t buf[256]{};
+        swprintf_s(buf, L"KoiPond GPU Bench (%ux%u, floor=%d, mood=%d): steady_cached=%.3f ms | bake_frame=%.3f ms",
+                   outW, outH, m_floorStyle, m_mood, cachedMedianMs, bakeMedianMs);
+        Logger::Info(buf);
+    }
+
     SceneDescriptor m_desc{};
 
     ID3D11Device* m_device = nullptr;
@@ -2101,10 +2214,17 @@ private:
     bool  m_soundEnabled = false;
     float m_soundVolume = 0.60f;
     bool  m_previewSplashFeed = false;
+    bool  m_benchGpu = false;
 
-    ComPtr<ID3D11Texture2D> m_bedRawTex, m_bedBlurHTex, m_underwaterTex;
-    ComPtr<ID3D11RenderTargetView> m_bedRawRtv, m_bedBlurHRtv, m_underwaterRtv;
-    ComPtr<ID3D11ShaderResourceView> m_bedRawSrv, m_bedBlurHSrv, m_underwaterSrv;
+    bool     m_bedCacheDirty = true;
+    uint32_t m_cachedBedW = 0;
+    uint32_t m_cachedBedH = 0;
+    int      m_cachedBedFloorStyle = -1;
+    int      m_cachedBedMood = -1;
+
+    ComPtr<ID3D11Texture2D> m_bedRawTex, m_bedBlurHTex, m_bedCacheTex, m_underwaterTex;
+    ComPtr<ID3D11RenderTargetView> m_bedRawRtv, m_bedBlurHRtv, m_bedCacheRtv, m_underwaterRtv;
+    ComPtr<ID3D11ShaderResourceView> m_bedRawSrv, m_bedBlurHSrv, m_bedCacheSrv, m_underwaterSrv;
 
     ComPtr<ID3D11Texture2D> m_underwaterDepthTex, m_mainDepthTex;
     ComPtr<ID3D11DepthStencilView> m_underwaterDsv, m_mainDsv;
@@ -2117,8 +2237,8 @@ private:
     float m_rainAccum = 0.0f;
     float m_simTime = 0.0f;
 
-    ComPtr<ID3D11VertexShader> m_vsBed, m_vsKoi, m_vsWater, m_vsPad, m_vsProp, m_vsDofBlur;
-    ComPtr<ID3D11PixelShader>  m_psBed, m_psKoi, m_psWater, m_psPad, m_psProp, m_psDofBlur;
+    ComPtr<ID3D11VertexShader> m_vsBed, m_vsKoi, m_vsWater, m_vsPad, m_vsProp, m_vsDofBlur, m_vsBedDyn;
+    ComPtr<ID3D11PixelShader>  m_psBed, m_psKoi, m_psWater, m_psPad, m_psProp, m_psDofBlur, m_psBedDyn;
     ComPtr<ID3D11InputLayout>  m_ilBed, m_ilKoi, m_ilWater, m_ilPad, m_ilProp;
 
     ComPtr<ID3D11Buffer> m_cbFrame, m_cbObject;

@@ -108,7 +108,7 @@ float liquidCausticCell(float2 uv, float t) {
     float2 p = uv + w * 0.28;
     float2 g = floor(p);
     float2 f = frac(p);
-    float minDist = 1.5;
+    float minDistSq = 2.25;
     [unroll]
     for (int iy = -1; iy <= 1; ++iy) {
         [unroll]
@@ -116,10 +116,11 @@ float liquidCausticCell(float2 uv, float t) {
             float2 lat = float2((float)ix, (float)iy);
             float2 rnd = hash22(g + lat);
             float2 pt = lat + 0.5 + 0.40 * sin(t + 6.2831853 * rnd);
-            minDist = min(minDist, length(pt - f));
+            float2 dv = pt - f;
+            minDistSq = min(minDistSq, dot(dv, dv));
         }
     }
-    return pow(saturate(minDist * 1.32), 3.2);
+    return pow(saturate(sqrt(minDistSq) * 1.32), 3.2);
 }
 
 // Dual-layer chromatic optical caustics refracted by water wave gradients

@@ -299,6 +299,10 @@ public:
                          uint32_t outW, uint32_t outH,
                          float dtSec, float elapsedSec) override {
         if (!m_context || !backBufferRtv || !m_vsSky) return;
+        if (m_benchGpu) {
+            m_benchGpu = false;
+            RunGpuTimestampBenchmark(backBufferRtv, outW, outH, elapsedSec);
+        }
         UpdateSimulation(dtSec, false);
         RenderPasses(backBufferRtv, outW, outH, elapsedSec);
     }
@@ -335,6 +339,8 @@ public:
         m_vsRing.Reset(); m_vsPlanet.Reset(); m_vsCorona.Reset(); m_vsSun.Reset(); m_vsSky.Reset();
         m_bloomSrvB.Reset(); m_bloomRtvB.Reset(); m_bloomTexB.Reset();
         m_bloomSrvA.Reset(); m_bloomRtvA.Reset(); m_bloomTexA.Reset();
+        m_skyCacheSrv.Reset(); m_skyCacheRtv.Reset(); m_skyCacheTex.Reset();
+        m_skyCacheDirty = true;
         m_sceneDepthSrv.Reset(); m_sceneDsv.Reset(); m_sceneDepthTex.Reset();
         m_sceneHdrSrv.Reset(); m_sceneHdrRtv.Reset(); m_sceneHdrTex.Reset();
         {
@@ -400,6 +406,8 @@ public:
                 params.Set("CamPitch", std::clamp(static_cast<float>(_wtof(arg.substr(8).c_str())), MIN_PITCH, MAX_PITCH));
             } else if (arg.rfind(L"--zoom=", 0) == 0) {
                 params.Set("CamZoom", std::clamp(static_cast<float>(_wtof(arg.substr(7).c_str())), MIN_ZOOM, MAX_ZOOM));
+            } else if (arg == L"--bench-gpu") {
+                m_benchGpu = true;
             }
         }
         ApplyParams(params, true);
@@ -493,9 +501,11 @@ private:
 
     bool CreateOffscreenTargets() {
         m_sceneHdrSrv.Reset();   m_sceneHdrRtv.Reset();   m_sceneHdrTex.Reset();
+        m_skyCacheSrv.Reset();   m_skyCacheRtv.Reset();   m_skyCacheTex.Reset();
         m_sceneDepthSrv.Reset(); m_sceneDsv.Reset();      m_sceneDepthTex.Reset();
         m_bloomSrvA.Reset();     m_bloomRtvA.Reset();     m_bloomTexA.Reset();
         m_bloomSrvB.Reset();     m_bloomRtvB.Reset();     m_bloomTexB.Reset();
+        m_skyCacheDirty = true;
 
         m_sceneWidth  = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(m_width * m_renderScale)));
         m_sceneHeight = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(m_height * m_renderScale)));
@@ -503,6 +513,7 @@ private:
         m_bloomHeight = std::max<uint32_t>(1, m_sceneHeight / 2);
 
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_sceneHdrTex, m_sceneHdrRtv, m_sceneHdrSrv)) return false;
+        if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_skyCacheTex, m_skyCacheRtv, m_skyCacheSrv)) return false;
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexA,   m_bloomRtvA,   m_bloomSrvA))   return false;
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexB,   m_bloomRtvB,   m_bloomSrvB))   return false;
         if (!CreateDepthTarget(m_device, m_sceneWidth, m_sceneHeight, m_sceneDepthTex, m_sceneDsv, m_sceneDepthSrv)) return false;
@@ -577,15 +588,16 @@ private:
         m_vsPost = std::move(vsPost); m_psBrightPass = std::move(psBright);
         m_psBlur = std::move(psBlur); m_psComposite = std::move(psComp);
         m_ilSphere = std::move(ilSphere); m_ilRing = std::move(ilRing); m_ilAsteroid = std::move(ilAst);
+        m_skyCacheDirty = true;
         return true;
     }
 
     bool BuildSceneMeshes() {
-        // 1. High-resolution UV Unit Sphere (48 stacks x 72 slices)
+        // 1. Smooth UV Unit Sphere (32 stacks x 48 slices — silky silhouettes, 2.25x fewer tris)
         {
             std::vector<SphereVertex> verts;
             std::vector<uint32_t> idx;
-            const int stacks = 48, slices = 72;
+            const int stacks = 32, slices = 48;
             verts.reserve((stacks + 1) * (slices + 1));
             for (int i = 0; i <= stacks; ++i) {
                 float phi = (static_cast<float>(i) / stacks) * kPi;
@@ -634,29 +646,49 @@ private:
         if (!buildRing(0.68f, 0.94f,  96, m_uranusRingMesh)) return false;
         if (!buildRing(8.10f, 10.20f, 128, m_beltDustMesh))  return false;
 
-        // 3. Faceted 3D Rocky Asteroid Mesh
+        // 3. Perturbed 8-Triangle Faceted Rocky Octahedron (2,200 x 8 = 17,600 tris — 17.5x fewer sub-pixel tris!)
         {
+            const float pts[6][3] = {
+                { 1.06f,  0.05f, -0.04f}, // 0: +X
+                {-0.96f, -0.06f,  0.07f}, // 1: -X
+                { 0.04f,  0.94f,  0.06f}, // 2: +Y
+                {-0.05f, -1.04f, -0.05f}, // 3: -Y
+                { 0.06f, -0.04f,  1.02f}, // 4: +Z
+                {-0.07f,  0.06f, -0.95f}, // 5: -Z
+            };
+            const uint32_t faces[8][3] = {
+                {2, 4, 0}, {2, 0, 5}, {2, 5, 1}, {2, 1, 4},
+                {3, 0, 4}, {3, 5, 0}, {3, 1, 5}, {3, 4, 1},
+            };
+
             std::vector<SphereVertex> verts;
             std::vector<uint32_t> idx;
-            const int stacks = 7, slices = 10;
-            for (int i = 0; i <= stacks; ++i) {
-                float phi = (static_cast<float>(i) / stacks) * kPi;
-                float sp = std::sin(phi), cp = std::cos(phi);
-                for (int j = 0; j <= slices; ++j) {
-                    float th = (static_cast<float>(j) / slices) * kTwoPi;
-                    float nx = sp * std::cos(th), ny = cp, nz = sp * std::sin(th);
-                    float bump = 0.84f
-                        + 0.14f * std::sin(nx * 4.3f + ny * 3.1f) * std::cos(nz * 3.7f)
-                        + 0.10f * std::cos(nx * 7.1f - nz * 6.2f + ny * 5.0f);
-                    verts.push_back({{nx * bump, ny * bump, nz * bump}, {nx, ny, nz}});
+            verts.reserve(24);
+            idx.reserve(24);
+
+            for (int f = 0; f < 8; ++f) {
+                const float* p0 = pts[faces[f][0]];
+                const float* p1 = pts[faces[f][1]];
+                const float* p2 = pts[faces[f][2]];
+                float e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                float e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+                float nx = e1[1] * e2[2] - e1[2] * e2[1];
+                float ny = e1[2] * e2[0] - e1[0] * e2[2];
+                float nz = e1[0] * e2[1] - e1[1] * e2[0];
+                float cx = p0[0] + p1[0] + p2[0];
+                float cy = p0[1] + p1[1] + p2[1];
+                float cz = p0[2] + p1[2] + p2[2];
+                if (nx * cx + ny * cy + nz * cz < 0.0f) {
+                    std::swap(p1, p2);
+                    nx = -nx; ny = -ny; nz = -nz;
                 }
-            }
-            const uint32_t row = slices + 1;
-            for (int i = 0; i < stacks; ++i) {
-                for (int j = 0; j < slices; ++j) {
-                    uint32_t a = i * row + j, b = a + 1, c = a + row, d = c + 1;
-                    idx.insert(idx.end(), {a, b, c, b, d, c});
-                }
+                Norm3(nx, ny, nz);
+
+                uint32_t base = static_cast<uint32_t>(verts.size());
+                verts.push_back({{p0[0], p0[1], p0[2]}, {nx, ny, nz}});
+                verts.push_back({{p1[0], p1[1], p1[2]}, {nx, ny, nz}});
+                verts.push_back({{p2[0], p2[1], p2[2]}, {nx, ny, nz}});
+                idx.insert(idx.end(), {base, base + 1, base + 2});
             }
             if (!UploadGpuMesh(m_device, verts, idx, m_asteroidMesh)) return false;
         }
@@ -777,10 +809,12 @@ private:
             m_curZoom  = m_targetZoom;
         } else {
             float damp = 1.0f - std::exp(-dtSec * 14.0f);
-            float dYaw = WrapAngle(m_targetYaw - m_curYaw);
-            m_curYaw   = WrapAngle(m_curYaw + dYaw * damp);
-            m_curPitch += (m_targetPitch - m_curPitch) * damp;
-            m_curZoom  += (m_targetZoom  - m_curZoom)  * damp;
+            float dYaw   = WrapAngle(m_targetYaw - m_curYaw);
+            float dPitch = m_targetPitch - m_curPitch;
+            float dZoom  = m_targetZoom  - m_curZoom;
+            m_curYaw   = (std::fabs(dYaw)   < 1e-5f) ? WrapAngle(m_targetYaw) : WrapAngle(m_curYaw + dYaw * damp);
+            m_curPitch = (std::fabs(dPitch) < 1e-5f) ? m_targetPitch          : (m_curPitch + dPitch * damp);
+            m_curZoom  = (std::fabs(dZoom)  < 1e-5f) ? m_targetZoom           : (m_curZoom  + dZoom  * damp);
         }
 
         const double speedMult = static_cast<double>(TimeSpeedSliderToMultiplier(m_timeSpeed));
@@ -944,26 +978,53 @@ private:
         ID3D11SamplerState* samps[1] = {m_samplerLinear.Get()};
         m_context->PSSetSamplers(0, 1, samps);
 
-        // Pass 1: HDR 3D Scene -> m_sceneHdrRtv
+        // Pass 1: HDR 3D Scene -> m_sceneHdrRtv (using cached static 3D sky backdrop!)
         {
             setFrameCB(m_sceneWidth, m_sceneHeight);
             D3D11_VIEWPORT vpScene{0, 0, static_cast<float>(m_sceneWidth), static_cast<float>(m_sceneHeight), 0, 1};
+
+            // 1a. Deep-Space Backdrop (re-rendered ONLY when camera, StarDensity, or size changes)
+            const bool skyNeedsUpdate = m_skyCacheDirty
+                || (outW != m_skyCachedOutW)
+                || (outH != m_skyCachedOutH)
+                || (std::fabs(WrapAngle(m_curYaw - m_skyCachedYaw)) > 1e-4f)
+                || (std::fabs(m_curPitch - m_skyCachedPitch) > 1e-4f)
+                || (std::fabs(m_curZoom - m_skyCachedZoom) > 1e-4f)
+                || (std::fabs(m_taskbarOffsetNdc - m_skyCachedTaskbarNdc) > 1e-4f)
+                || (std::fabs(m_starDensity - m_skyCachedStarDensity) > 1e-4f);
+
+            if (skyNeedsUpdate) {
+                ID3D11RenderTargetView* skyRtv = m_skyCacheRtv.Get();
+                m_context->OMSetRenderTargets(1, &skyRtv, nullptr);
+                m_context->RSSetViewports(1, &vpScene);
+                m_context->RSSetState(m_rsNoCull.Get());
+                m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
+                m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+                m_context->IASetInputLayout(nullptr);
+                m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                m_context->VSSetShader(m_vsSky.Get(), nullptr, 0);
+                m_context->PSSetShader(m_psSky.Get(), nullptr, 0);
+                m_context->Draw(3, 0);
+
+                m_skyCacheDirty        = false;
+                m_skyCachedOutW        = outW;
+                m_skyCachedOutH        = outH;
+                m_skyCachedYaw         = m_curYaw;
+                m_skyCachedPitch       = m_curPitch;
+                m_skyCachedZoom        = m_curZoom;
+                m_skyCachedTaskbarNdc  = m_taskbarOffsetNdc;
+                m_skyCachedStarDensity = m_starDensity;
+            }
+
+            // Blit cached HDR sky directly into m_sceneHdrTex (~0.02 ms idle; no ClearRTV needed)
+            m_context->OMSetRenderTargets(0, nullptr, nullptr);
+            m_context->CopyResource(m_sceneHdrTex.Get(), m_skyCacheTex.Get());
+
             ID3D11RenderTargetView* rtv = m_sceneHdrRtv.Get();
             m_context->OMSetRenderTargets(1, &rtv, m_sceneDsv.Get());
             m_context->RSSetViewports(1, &vpScene);
-            const float clearZero[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-            m_context->ClearRenderTargetView(rtv, clearZero);
             m_context->ClearDepthStencilView(m_sceneDsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-
-            // 1a. Deep-Space Backdrop
-            m_context->RSSetState(m_rsNoCull.Get());
-            m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
-            m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-            m_context->IASetInputLayout(nullptr);
             m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            m_context->VSSetShader(m_vsSky.Get(), nullptr, 0);
-            m_context->PSSetShader(m_psSky.Get(), nullptr, 0);
-            m_context->Draw(3, 0);
 
             // 1b. Opaque 3D Celestial Bodies
             m_context->RSSetState(m_rsCullBack.Get());
@@ -1183,6 +1244,78 @@ private:
         }
     }
 
+    void RunGpuTimestampBenchmark(ID3D11RenderTargetView* targetRtv, uint32_t outW, uint32_t outH, float baseElapsedSec) {
+        D3D11_QUERY_DESC qDisjDesc{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+        D3D11_QUERY_DESC qTsDesc{D3D11_QUERY_TIMESTAMP, 0};
+        ComPtr<ID3D11Query> qDisj, qStart, qEnd;
+        if (FAILED(m_device->CreateQuery(&qDisjDesc, &qDisj)) ||
+            FAILED(m_device->CreateQuery(&qTsDesc,   &qStart)) ||
+            FAILED(m_device->CreateQuery(&qTsDesc,   &qEnd))) {
+            return;
+        }
+
+        auto measureFrame = [&](bool forceSkyDirty, float tSec, double& outMs) -> bool {
+            if (forceSkyDirty) m_skyCacheDirty = true;
+            m_context->Begin(qDisj.Get());
+            m_context->End(qStart.Get());
+            RenderPasses(targetRtv, outW, outH, tSec);
+            m_context->End(qEnd.Get());
+            m_context->End(qDisj.Get());
+            m_context->Flush();
+
+            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjData{};
+            UINT64 t0 = 0, t1 = 0;
+            while (m_context->GetData(qDisj.Get(), &disjData, sizeof(disjData), 0) == S_FALSE) { Sleep(0); }
+            while (m_context->GetData(qStart.Get(), &t0, sizeof(t0), 0) == S_FALSE) { Sleep(0); }
+            while (m_context->GetData(qEnd.Get(),   &t1, sizeof(t1), 0) == S_FALSE) { Sleep(0); }
+            if (disjData.Disjoint || disjData.Frequency == 0 || t1 < t0) return false;
+            outMs = (static_cast<double>(t1 - t0) * 1000.0) / static_cast<double>(disjData.Frequency);
+            return true;
+        };
+
+        // Warmup GPU clocks + measure dirty-sky (camera moving) vs steady-state cached-sky idle
+        double dummy = 0.0;
+        for (int i = 0; i < 12; ++i) {
+            measureFrame(i == 0, baseElapsedSec + i * (1.0f / 60.0f), dummy);
+        }
+
+        std::vector<double> dirtySamples;
+        for (int i = 0; i < 15; ++i) {
+            double ms = 0.0;
+            if (measureFrame(true, baseElapsedSec + i * (1.0f / 60.0f), ms)) dirtySamples.push_back(ms);
+        }
+        // Prime cache cleanly once before idle measurement
+        measureFrame(true, baseElapsedSec, dummy);
+
+        std::vector<double> idleSamples;
+        for (int i = 0; i < 60; ++i) {
+            double ms = 0.0;
+            if (measureFrame(false, baseElapsedSec + (i + 1) * (1.0f / 60.0f), ms)) idleSamples.push_back(ms);
+        }
+
+        auto stats = [](std::vector<double>& s, double& outMed, double& outAvg, double& outMin) {
+            if (s.empty()) { outMed = outAvg = outMin = -1.0; return; }
+            std::sort(s.begin(), s.end());
+            outMin = s.front();
+            outMed = s[s.size() / 2];
+            double sum = 0.0;
+            for (double v : s) sum += v;
+            outAvg = sum / static_cast<double>(s.size());
+        };
+
+        double dirtyMed = 0.0, dirtyAvg = 0.0, dirtyMin = 0.0;
+        double idleMed  = 0.0, idleAvg  = 0.0, idleMin  = 0.0;
+        stats(dirtySamples, dirtyMed, dirtyAvg, dirtyMin);
+        stats(idleSamples,  idleMed,  idleAvg,  idleMin);
+
+        wchar_t msg[256]{};
+        swprintf_s(msg, L"SolarSystem GPU Timestamp (%ux%u): idle_cached med=%.3fms avg=%.3fms min=%.3fms | sky_dirty med=%.3fms avg=%.3fms | ast_tris=%u sphere_tris=%u",
+                   outW, outH, idleMed, idleAvg, idleMin, dirtyMed, dirtyAvg,
+                   (m_asteroidMesh.indexCount / 3) * m_asteroidCount,
+                   m_sphereMesh.indexCount / 3);
+        Logger::Info(msg);
+    }
+
     SceneDescriptor m_desc;
     ID3D11Device* m_device = nullptr;
     ID3D11DeviceContext* m_context = nullptr;
@@ -1220,6 +1353,19 @@ private:
     ComPtr<ID3D11Texture2D>          m_sceneHdrTex;
     ComPtr<ID3D11RenderTargetView>   m_sceneHdrRtv;
     ComPtr<ID3D11ShaderResourceView> m_sceneHdrSrv;
+    ComPtr<ID3D11Texture2D>          m_skyCacheTex;
+    ComPtr<ID3D11RenderTargetView>   m_skyCacheRtv;
+    ComPtr<ID3D11ShaderResourceView> m_skyCacheSrv;
+    bool     m_skyCacheDirty        = true;
+    uint32_t m_skyCachedOutW        = 0;
+    uint32_t m_skyCachedOutH        = 0;
+    float    m_skyCachedYaw         = 0.0f;
+    float    m_skyCachedPitch       = 0.0f;
+    float    m_skyCachedZoom        = 0.0f;
+    float    m_skyCachedTaskbarNdc  = 0.0f;
+    float    m_skyCachedStarDensity = -1.0f;
+    bool     m_benchGpu             = false;
+
     ComPtr<ID3D11Texture2D>          m_sceneDepthTex;
     ComPtr<ID3D11DepthStencilView>   m_sceneDsv;
     ComPtr<ID3D11ShaderResourceView> m_sceneDepthSrv;

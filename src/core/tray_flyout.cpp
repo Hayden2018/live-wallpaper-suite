@@ -68,12 +68,14 @@ bool TrayFlyout::Create(HINSTANCE hInstance, HWND ownerHwnd,
                         SceneSwitchCb onSwitchScene,
                         ParamsChangeCb onParamsChange,
                         ResetCb onReset,
-                        ActionCb onAction) {
+                        ActionCb onAction,
+                        ToggleStopCb onToggleStop) {
     m_switcher = switcherEntries;
     m_onSwitchScene  = std::move(onSwitchScene);
     m_onParamsChange = std::move(onParamsChange);
     m_onReset        = std::move(onReset);
     m_onAction       = std::move(onAction);
+    m_onToggleStop   = std::move(onToggleStop);
 
     D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, m_d2dFactory.GetAddressOf());
     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
@@ -154,6 +156,12 @@ void TrayFlyout::UpdateDynamicState(const SceneParams& params, bool audioAutoMut
     if (IsVisible()) InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
+void TrayFlyout::SetStoppedState(bool isStopped) {
+    if (m_isStopped == isStopped) return;
+    m_isStopped = isStopped;
+    if (IsVisible()) InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
 void TrayFlyout::ComputeLayout() {
     UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : 96;
     m_dpiScale = static_cast<float>(dpi) / 96.0f;
@@ -231,10 +239,10 @@ void TrayFlyout::ComputeLayout() {
                 hb.hitRect = D2D1::RectF(leftX, curY, rightX, curY + pillH);
                 curY += pillH + 12.0f;
             } else if (c.type == ControlType::Slider) {
-                float trackY = curY + 23.0f;
+                float trackY = curY + 22.0f;
                 hb.trackRect = D2D1::RectF(leftX, trackY, rightX, trackY + 4.0f);
-                hb.hitRect   = D2D1::RectF(leftX - 8.0f, trackY - 14.0f, rightX + 8.0f, trackY + 16.0f);
-                curY += 50.0f;
+                hb.hitRect   = D2D1::RectF(leftX - 8.0f, trackY - 14.0f, rightX + 8.0f, trackY + 15.0f);
+                curY += 47.0f;
             } else if (c.type == ControlType::Toggle) {
                 const bool hasSub = !c.onSubtitle.empty() || !c.offSubtitle.empty();
                 const float rowH = hasSub ? 38.0f : 28.0f;
@@ -270,7 +278,12 @@ void TrayFlyout::ComputeLayout() {
         nextY = layoutCard(1, nextY, false, m_card1);
     }
 
-    m_dipH = nextY + pad;
+    // Bottom full-width Stop / Resume Wallpaper Fluent button
+    const float stopBtnTop = nextY + 9.0f;
+    const float stopBtnH = 34.0f;
+    m_stopBtn = D2D1::RectF(pad, stopBtnTop, m_dipW - pad, stopBtnTop + stopBtnH);
+
+    m_dipH = m_stopBtn.bottom + pad;
 }
 
 void TrayFlyout::ResizeWindowToFit(bool keepAnchoredBottom) {
@@ -327,6 +340,11 @@ void TrayFlyout::DiscardRenderTarget() { m_rt.Reset(); }
 
 void TrayFlyout::ShowNearCursor() {
     if (!m_hwnd) return;
+    m_hoverResetBtn = false;
+    m_hoverStopBtn = false;
+    m_hoverSwitcherIdx = -1;
+    m_hoverControlHitIdx = -1;
+    m_hoverSubPillIdx = -1;
     LoadAccentColor();
     ComputeLayout();
 
@@ -361,6 +379,11 @@ void TrayFlyout::ShowNearCursor() {
 void TrayFlyout::Hide() {
     if (m_hwnd && IsWindowVisible(m_hwnd)) {
         m_activeSliderHitIdx = -1;
+        m_hoverResetBtn = false;
+        m_hoverStopBtn = false;
+        m_hoverSwitcherIdx = -1;
+        m_hoverControlHitIdx = -1;
+        m_hoverSubPillIdx = -1;
         ReleaseCapture();
         ShowWindow(m_hwnd, SW_HIDE);
     }
@@ -611,6 +634,76 @@ void TrayFlyout::Render() {
                         m_fmtCaption.Get(), m_hintRect, brTextDim.Get());
     }
 
+    // Bottom full-width Stop / Resume Wallpaper Fluent button
+    {
+        D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(m_stopBtn, 7.0f, 7.0f);
+        ComPtr<ID2D1SolidColorBrush> brStopBorder, brStopFg;
+
+        if (m_isStopped) {
+            m_rt->FillRoundedRectangle(rr, m_hoverStopBtn ? brAccentHov.Get() : brAccent.Get());
+            m_rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f), &brStopBorder);
+            m_rt->DrawRoundedRectangle(rr, brStopBorder.Get(), 1.0f);
+
+            float accentLuma = 0.2126f * SrgbToLinear(m_accent.r)
+                             + 0.7152f * SrgbToLinear(m_accent.g)
+                             + 0.0722f * SrgbToLinear(m_accent.b);
+            D2D1_COLOR_F fgCol = (accentLuma >= 0.34f)
+                ? D2D1::ColorF(0.05f, 0.07f, 0.10f, 1.0f)
+                : D2D1::ColorF(0.98f, 0.99f, 1.00f, 1.0f);
+            m_rt->CreateSolidColorBrush(fgCol, &brStopFg);
+        } else {
+            m_rt->FillRoundedRectangle(rr, m_hoverStopBtn ? brBtnHover.Get() : brBtnFill.Get());
+            m_rt->CreateSolidColorBrush(
+                D2D1::ColorF(1.0f, 1.0f, 1.0f, m_hoverStopBtn ? 0.18f : 0.11f), &brStopBorder);
+            m_rt->DrawRoundedRectangle(rr, brStopBorder.Get(), 1.0f);
+            brStopFg = brTextPri;
+        }
+
+        const wchar_t* label = m_isStopped ? L"Resume Wallpaper" : L"Stop Wallpaper";
+        const UINT32 labelLen = static_cast<UINT32>(wcslen(label));
+        const float btnW = m_stopBtn.right - m_stopBtn.left;
+        const float btnH = m_stopBtn.bottom - m_stopBtn.top;
+
+        ComPtr<IDWriteTextLayout> layout;
+        if (m_dwriteFactory && m_fmtBtn &&
+            SUCCEEDED(m_dwriteFactory->CreateTextLayout(label, labelLen, m_fmtBtn.Get(), btnW, btnH, &layout)) &&
+            layout) {
+            layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            DWRITE_TEXT_METRICS tm{};
+            layout->GetMetrics(&tm);
+
+            const float iconW = 8.5f;
+            const float gap = 7.5f;
+            const float totalW = iconW + gap + tm.width;
+            const float startX = m_stopBtn.left + 0.5f * (btnW - totalW);
+            const float cy = 0.5f * (m_stopBtn.top + m_stopBtn.bottom);
+
+            if (m_isStopped) {
+                ComPtr<ID2D1PathGeometry> tri;
+                if (m_d2dFactory && SUCCEEDED(m_d2dFactory->CreatePathGeometry(&tri)) && tri) {
+                    ComPtr<ID2D1GeometrySink> sink;
+                    if (SUCCEEDED(tri->Open(&sink)) && sink) {
+                        sink->BeginFigure(D2D1::Point2F(startX + 1.0f, cy - 4.6f), D2D1_FIGURE_BEGIN_FILLED);
+                        sink->AddLine(D2D1::Point2F(startX + iconW, cy));
+                        sink->AddLine(D2D1::Point2F(startX + 1.0f, cy + 4.6f));
+                        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                        sink->Close();
+                        m_rt->FillGeometry(tri.Get(), brStopFg.Get());
+                    }
+                }
+            } else {
+                D2D1_RECT_F sq = D2D1::RectF(startX, cy - 4.0f, startX + 8.0f, cy + 4.0f);
+                m_rt->FillRoundedRectangle(D2D1::RoundedRect(sq, 1.6f, 1.6f), brStopFg.Get());
+            }
+
+            m_rt->DrawTextLayout(D2D1::Point2F(startX + iconW + gap, m_stopBtn.top),
+                                 layout.Get(), brStopFg.Get());
+        } else {
+            m_rt->DrawTextW(label, labelLen, m_fmtBtn.Get(), m_stopBtn, brStopFg.Get());
+        }
+    }
+
     HRESULT hr = m_rt->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) DiscardRenderTarget();
 }
@@ -649,9 +742,15 @@ LRESULT TrayFlyout::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
+        if (HitRect(m_stopBtn, x, y)) {
+            if (m_onToggleStop) m_onToggleStop();
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return 0;
+        }
+
         for (size_t i = 0; i < m_switcher.size() && i < m_switcherPills.size(); ++i) {
             if (m_switcher[i].available && HitRect(m_switcherPills[i], x, y)) {
-                if (m_switcher[i].id != m_desc.id && m_onSwitchScene) {
+                if ((m_switcher[i].id != m_desc.id || m_isStopped) && m_onSwitchScene) {
                     m_onSwitchScene(m_switcher[i].id);
                 }
                 return 0;
@@ -697,6 +796,7 @@ LRESULT TrayFlyout::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             UpdateSliderFromDipX(m_activeSliderHitIdx, x);
         } else {
             bool hr = HitRect(m_resetBtn, x, y);
+            bool hStop = HitRect(m_stopBtn, x, y);
             int hSw = -1;
             for (size_t i = 0; i < m_switcherPills.size(); ++i) {
                 if (HitRect(m_switcherPills[i], x, y)) { hSw = static_cast<int>(i); break; }
@@ -713,9 +813,10 @@ LRESULT TrayFlyout::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 }
             }
-            if (hr != m_hoverResetBtn || hSw != m_hoverSwitcherIdx ||
+            if (hr != m_hoverResetBtn || hStop != m_hoverStopBtn || hSw != m_hoverSwitcherIdx ||
                 hCtl != m_hoverControlHitIdx || hSub != m_hoverSubPillIdx) {
                 m_hoverResetBtn = hr;
+                m_hoverStopBtn = hStop;
                 m_hoverSwitcherIdx = hSw;
                 m_hoverControlHitIdx = hCtl;
                 m_hoverSubPillIdx = hSub;

@@ -1,14 +1,11 @@
 // bed.hlsl
-// Tranquil, wallpaper-friendly high-resolution riverbed shader supporting two
-// switchable floor styles (both rendered with cohesive low-contrast natural tones
-// and passed through optical Depth-of-Field blur so koi & desktop icons stand out):
+// Static riverbed + 3D boulder bake shader (executed ONCE on Init, Resize,
+// FloorStyle, or LightingMood change, then DoF-blurred into m_bedCacheTex):
 //   - FloorStyle 0 (River Sand): Smoothly rippled dark river sand with subtle grain
 //   - FloorStyle 1 (Dark Pebbles): Multi-scale dark wet basalt/slate/jade river cobbles
+// Output RGBA16F: rgb = unshadowed static lit+absorbed+vignetted bed, a = worldZ.
 
 #include "common.hlsli"
-
-Texture2D    g_rippleTex  : register(t1);
-SamplerState g_sampLinear : register(s0);
 
 struct VSIn {
     float3 pos  : POSITION;
@@ -217,52 +214,19 @@ float4 PSMain(PSIn inp) : SV_TARGET {
         wetSpecStrength = lerp(0.04, 0.13, max(pSmall.x, pLarge.x));
     }
 
-    // Soft projected shadows from all active swimming koi (up to 16)
-    float shadow = 1.0;
-    [unroll]
-    for (int i = 0; i < 16; ++i) {
-        if (g_koiDepths[i].y > 0.5) {
-            float kz = g_koiDepths[i].x;
-            float dz = max(0.05, kz - inp.world.z);
-            float2 proj = g_koiShadows[i].xy - g_lightDir.xy * (dz / max(0.3, g_lightDir.z));
-            float2 d = inp.world.xy - proj;
-            float ang = g_koiShadows[i].z;
-            float ca = cos(ang), sa = sin(ang);
-            float2 local = float2(d.x * ca + d.y * sa, -d.x * sa + d.y * ca);
-            float sc = g_koiShadows[i].w;
-            float blur = 1.0 + dz * 0.48;
-            float dist = length(float2(local.x / (0.56 * sc * blur), local.y / (0.18 * sc * blur)));
-            shadow = min(shadow, lerp(0.28, 1.0, smoothstep(0.34, 1.40, dist)));
-        }
-    }
-
-    // Soft projected shadows from all active floating lily pads (up to 12)
-    [unroll]
-    for (int j = 0; j < 12; ++j) {
-        float rad = g_padShadows[j].z;
-        if (rad > 0.01) {
-            float dz = max(0.05, 0.02 - inp.world.z);
-            float2 proj = g_padShadows[j].xy - g_lightDir.xy * (dz / max(0.3, g_lightDir.z));
-            float dist = length(inp.world.xy - proj) / rad;
-            shadow = min(shadow, lerp(0.24, 1.0, smoothstep(0.66, 1.28, dist)));
-        }
-    }
-
-    float2 rUV = (inp.world.xy / g_pondInfo.xy) * 0.5 + 0.5;
-    float2 rGrad = g_rippleTex.Sample(g_sampLinear, saturate(rUV)).gb;
-
     float ndl = max(0.0, dot(N, g_lightDir.xyz));
     float3 H = normalize(g_lightDir.xyz + V);
-    float stoneSpec = pow(max(0.0, dot(N, H)), 34.0) * wetSpecStrength * shadow;
-    // Slightly gentler caustics so the floor stays tranquil and never visually busy
-    float3 caust = opticalCaustics(inp.world.xy, g_resolutionTime.z, rGrad) * g_pondInfo.z * 0.72 * (0.35 + 0.65 * ndl) * shadow;
+    float stoneSpec = pow(max(0.0, dot(N, H)), 34.0) * wetSpecStrength;
 
-    float3 lit = albedo * (g_ambient.rgb + g_sunColor.rgb * ndl * shadow * 0.88)
-               + g_sunColor.rgb * (caust * (0.28 + albedo * 1.15) + stoneSpec);
+    // Bake static unshadowed lighting + underwater absorption + vignette.
+    // Dynamic koi/pad shadows and animated caustics are applied cheaply every
+    // frame in bed_dynamic.hlsl using cached.a (worldZ) to reconstruct worldXY.
+    float3 litStatic = albedo * (g_ambient.rgb + g_sunColor.rgb * ndl * 0.88)
+                     + g_sunColor.rgb * stoneSpec;
 
-    float3 color = applyUnderwaterAbsorption(lit, max(0.0, -inp.world.z));
+    float3 color = applyUnderwaterAbsorption(litStatic, max(0.0, -inp.world.z));
     float vig = 1.0 - smoothstep(0.55, 1.18, length(inp.world.xy / (g_pondInfo.xy * 0.72)));
     color *= (0.72 + 0.28 * vig);
 
-    return float4(color, 1.0);
+    return float4(color, inp.world.z);
 }

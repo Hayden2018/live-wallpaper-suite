@@ -4,9 +4,10 @@
 // Data-driven Windows 11 Acrylic + Direct2D Fluent tray flyout for LiveWallpaperSuite.
 // Renders:
 //   - Top header: Active wallpaper name + Reset button
-//   - Scene Switcher Card: Clean 2-row Pill Grid (4 top + 3 bottom)
+//   - Scene Switcher Card: Clean 2-row Pill Grid (4x2)
 //   - Dynamic Scene Cards (Card 0 Visuals + optional Card 1 Secondary/Audio)
 //     built automatically from the active scene's SceneDescriptor!
+//   - Bottom Stop / Resume Wallpaper Fluent button
 
 #include "core/wallpaper_scene.h"
 
@@ -34,16 +35,19 @@ public:
     using ParamsChangeCb = std::function<void(const SceneParams& updated, bool commitToDisk)>;
     using ResetCb        = std::function<void()>;
     using ActionCb       = std::function<void(const std::string& actionKey)>;
+    using ToggleStopCb   = std::function<void()>;
 
     bool Create(HINSTANCE hInstance, HWND ownerHwnd,
                 const std::vector<SwitcherEntry>& switcherEntries,
                 SceneSwitchCb onSwitchScene,
                 ParamsChangeCb onParamsChange,
                 ResetCb onReset,
-                ActionCb onAction);
+                ActionCb onAction,
+                ToggleStopCb onToggleStop);
 
     void SetActiveScene(const SceneDescriptor& desc, const SceneParams& params, bool audioAutoMuted);
     void UpdateDynamicState(const SceneParams& params, bool audioAutoMuted);
+    void SetStoppedState(bool isStopped);
 
     void ShowNearCursor();
     void Hide();
@@ -83,11 +87,13 @@ private:
     SceneDescriptor m_desc{};
     SceneParams m_params{};
     bool m_audioAutoMuted = false;
+    bool m_isStopped = false;
 
     SceneSwitchCb  m_onSwitchScene;
     ParamsChangeCb m_onParamsChange;
     ResetCb        m_onReset;
     ActionCb       m_onAction;
+    ToggleStopCb   m_onToggleStop;
 
     Microsoft::WRL::ComPtr<ID2D1Factory> m_d2dFactory;
     Microsoft::WRL::ComPtr<IDWriteFactory> m_dwriteFactory;
@@ -109,6 +115,7 @@ private:
     D2D1_RECT_F m_card1{};
     bool m_hasCard1 = false;
     D2D1_RECT_F m_hintRect{};
+    D2D1_RECT_F m_stopBtn{};
     std::vector<ControlHitBox> m_hitBoxes;
 
     int m_activeSliderHitIdx = -1;
@@ -116,6 +123,7 @@ private:
     int m_hoverControlHitIdx = -1;
     int m_hoverSubPillIdx = -1;
     bool m_hoverResetBtn = false;
+    bool m_hoverStopBtn = false;
 };
 
 } // namespace suite

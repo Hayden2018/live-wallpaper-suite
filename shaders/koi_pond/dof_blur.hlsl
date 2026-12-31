@@ -32,15 +32,15 @@ float4 PSMain(VSOut inp) : SV_TARGET {
     static const float w3 = 0.066282;
     static const float w4 = 0.027631;
 
-    float3 sum = g_srcTex.Sample(g_sampLinear, inp.uv).rgb * w0;
-    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 1.0).rgb +
-            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 1.0).rgb) * w1;
-    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 2.0).rgb +
-            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 2.0).rgb) * w2;
-    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 3.0).rgb +
-            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 3.0).rgb) * w3;
-    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 4.0).rgb +
-            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 4.0).rgb) * w4;
+    float4 sum = g_srcTex.Sample(g_sampLinear, inp.uv) * w0;
+    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 1.0) +
+            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 1.0)) * w1;
+    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 2.0) +
+            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 2.0)) * w2;
+    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 3.0) +
+            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 3.0)) * w3;
+    sum += (g_srcTex.Sample(g_sampLinear, inp.uv + stepUV * 4.0) +
+            g_srcTex.Sample(g_sampLinear, inp.uv - stepUV * 4.0)) * w4;
 
-    return float4(sum, 1.0);
+    return sum;
 }

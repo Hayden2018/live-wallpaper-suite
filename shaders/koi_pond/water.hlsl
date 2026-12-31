@@ -26,6 +26,24 @@ PSIn VSMain(VSIn inp) {
     return o;
 }
 
+// Fast smooth value noise with exact analytic derivatives (zero trig calls!)
+float3 vnoiseGrad(float2 p) {
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u  = f * f * (3.0 - 2.0 * f);
+    float2 du = 6.0 * f * (1.0 - f);
+    float a = hash21(i);
+    float b = hash21(i + float2(1.0, 0.0));
+    float c = hash21(i + float2(0.0, 1.0));
+    float d = hash21(i + float2(1.0, 1.0));
+    float k1 = b - a;
+    float k2 = c - a;
+    float k3 = a - b - c + d;
+    float val = a + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
+    float2 grad = du * float2(k1 + k3 * u.y, k2 + k3 * u.x);
+    return float3(val, grad);
+}
+
 float4 PSMain(PSIn inp) : SV_TARGET {
     float2 screenUV = inp.svPos.xy / g_resolutionTime.xy;
     float2 rUV = (inp.world.xy / g_pondInfo.xy) * 0.5 + 0.5;
@@ -37,11 +55,14 @@ float4 PSMain(PSIn inp) : SV_TARGET {
         cos(wp.x * 3.1 + wp.y * 1.4 + t * 1.6) * 0.011 + sin(wp.x * 1.8 - wp.y * 3.5 - t * 1.2) * 0.009,
         sin(wp.x * 2.2 - wp.y * 3.3 + t * 1.3) * 0.011 + cos(wp.x * 3.7 + wp.y * 1.9 - t * 1.5) * 0.008
     );
-    float eps = 0.09;
-    float fn0 = fbm(wp * 2.2 + float2(t * 0.25, -t * 0.18));
-    float fnx = fbm((wp + float2(eps, 0.0)) * 2.2 + float2(t * 0.25, -t * 0.18));
-    float fny = fbm((wp + float2(0.0, eps)) * 2.2 + float2(t * 0.25, -t * 0.18));
-    float2 cap2 = float2(fn0 - fnx, fn0 - fny) * 0.14;
+
+    // 2-octave analytic-gradient capillary wavelets (replaces 3x 4-octave fbm finite diffs)
+    float2 capUV = wp * 2.2 + float2(t * 0.25, -t * 0.18);
+    float2x2 rot2 = float2x2(1.62, 1.18, -1.18, 1.62);
+    float3 n0 = vnoiseGrad(capUV);
+    float3 n1 = vnoiseGrad(mul(rot2, capUV));
+    float2 g1 = float2(rot2._11 * n1.y + rot2._21 * n1.z, rot2._12 * n1.y + rot2._22 * n1.z);
+    float2 cap2 = -(n0.yz * 0.5 + g1 * 0.25) * 0.028;
 
     float2 totalGrad = rGrad * 0.48 + cap1 + cap2;
     float3 N = normalize(float3(-totalGrad.x, -totalGrad.y, 1.0));
@@ -64,8 +85,12 @@ float4 PSMain(PSIn inp) : SV_TARGET {
     for (int i = 0; i < 12; ++i) {
         float rad = g_padShadows[i].z;
         if (rad > 0.01) {
-            float d = length(inp.world.xy - g_padShadows[i].xy) / rad;
-            padAO = min(padAO, lerp(0.46, 1.0, smoothstep(0.86, 1.15, d)));
+            float2 dp = inp.world.xy - g_padShadows[i].xy;
+            float rLim = rad * 1.16;
+            if (dot(dp, dp) < rLim * rLim) {
+                float d = length(dp) / rad;
+                padAO = min(padAO, lerp(0.46, 1.0, smoothstep(0.86, 1.15, d)));
+            }
         }
     }
     refracted *= padAO;
@@ -78,7 +103,8 @@ float4 PSMain(PSIn inp) : SV_TARGET {
     float skyT = saturate(R.z * 0.85 + 0.15);
     float3 skyCol = lerp(g_skyHorizon.rgb, g_skyZenith.rgb, skyT);
     float2 canopyUV = R.xy / max(0.28, R.z + 0.25) * 1.8 + float2(g_resolutionTime.z * 0.018, -g_resolutionTime.z * 0.012);
-    float foliage1 = fbm(canopyUV);
+    // Fast 2-octave canopy foliage noise (replaces 4-octave gnoise fbm)
+    float foliage1 = vnoise(canopyUV) * 0.64 + vnoise(mul(rot2, canopyUV)) * 0.36;
     float foliage2 = vnoise(canopyUV * 5.5);
     float leafMask = smoothstep(0.42, 0.64, foliage1 + (foliage2 - 0.5) * 0.22);
     float branchEdge = smoothstep(0.25, 0.95, length(R.xy));

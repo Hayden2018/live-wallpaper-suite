@@ -1,6 +1,6 @@
 # Live Wallpaper Suite
 
-A standalone **Windows 10/11 C++20 / Win32 / Direct3D 11** 8-in-1 dynamic desktop wallpaper suite compiled into a single zero-dependency executable (`LiveWallpaperSuite.exe`, static `-MT` CRT, all 78 HLSL shaders precompiled to `/O3` DXBC `.cso` at build time and embedded as `RCDATA`).
+A standalone **Windows 10/11 C++20 / Win32 / Direct3D 11** 8-in-1 dynamic desktop wallpaper suite compiled into a single zero-dependency executable (`LiveWallpaperSuite.exe`, static `-MT` CRT, all 80 HLSL shaders precompiled to `/O3` DXBC `.cso` at build time and embedded as `RCDATA`).
 
 ## Included Wallpapers (8)
 
@@ -16,7 +16,7 @@ A standalone **Windows 10/11 C++20 / Win32 / Direct3D 11** 8-in-1 dynamic deskto
 | `fireworks` | **Fireworks** | 3 iconic skylines — **Sydney** (Harbour Bridge + Opera House), **Hong Kong** (Bank of China Tower + Two IFC + HKCEC + Victoria Peak), and **Paris** (golden Eiffel Tower + Arc de Triomphe + Seine) — with GPU-instanced 3D ballistic HDR shells (Chrysanthemum, Golden Willow, Dual-Core Peony, Palm Strobe, Crackling Crossette), firelit smoke, dynamic flash rim-lighting & water reflections, single-click sky launch, stereo burst & crackle audio |
 
 ## Features
-- **Instant Scene Switching:** Windows 11 Acrylic + Direct2D Fluent tray flyout with a symmetrical **4×2 (8-pill) switcher grid** and dynamically generated per-scene controls (plus right-click tray menu). Switching tears down outgoing scene GPU & audio resources cleanly inside one shared D3D11 device/swapchain.
+- **Instant Scene Switching & Stop/Resume:** Windows 11 Acrylic + Direct2D Fluent tray flyout with a symmetrical **4×2 (8-pill) switcher grid**, dynamically generated per-scene controls, and a bottom **Stop / Resume Wallpaper** button that cleanly reveals your original static Windows wallpaper at 0% GPU/audio (clicking any wallpaper pill auto-resumes). Switching tears down outgoing scene GPU & audio resources cleanly inside one shared D3D11 device/swapchain.
 - **Sub-300 ms Cold Startup:** All shaders are precompiled at build time with `fxc.exe /O3 /Ges /Qstrip_reflect /Qstrip_debug` into embedded `.cso` RCDATA (with live disk `Reload Shaders` fallback).
 - **0% GPU/Audio When Idle:** Automatically pauses rendering and stops/resets WASAPI audio when the desktop is covered by a maximized window, locked, display-off, or muted, and auto-ducks when another app plays audio.
 - **Native Desktop Priority:** `WH_MOUSE_LL` + Windows MSAA icon priority leaves desktop icons, Explorer's marquee selection box, and `Ctrl+Scroll` icon resizing 100% untouched.

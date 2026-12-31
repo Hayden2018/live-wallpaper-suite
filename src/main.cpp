@@ -34,7 +34,7 @@ constexpr UINT_PTR TIMER_MENU_RENDER     = 3;
 
 constexpr UINT ID_TRAY_STATUS       = 1000;
 constexpr UINT ID_TRAY_CONTROLS     = 1001;
-constexpr UINT ID_TRAY_SCENE_BASE   = 1100; // 1100..1106 for all 7 scenes
+constexpr UINT ID_TRAY_SCENE_BASE   = 1100; // 1100..1107 for all 8 scenes
 constexpr UINT ID_TRAY_PAUSE        = 1015;
 constexpr UINT ID_TRAY_FPS_24       = 1020;
 constexpr UINT ID_TRAY_FPS_30       = 1021;
@@ -169,8 +169,57 @@ void BindDesktopInputToActiveScene(AppState& app) {
     app.desktopInput.SetEnabled(!IsAudioSystemPaused(app) && !app.recoveryPending);
 }
 
+void ForceDesktopRepaint(const AttachResult& attach) {
+    if (attach.usedMode == AttachMode::Windowed) return;
+    if (attach.hostParent && IsWindow(attach.hostParent)) {
+        RedrawWindow(attach.hostParent, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
+    if (attach.progman && IsWindow(attach.progman) && attach.progman != attach.hostParent) {
+        RedrawWindow(attach.progman, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
+}
+
+void SetWallpaperStopped(AppState& app, bool stopped, bool renderBeforeShow = false) {
+    app.userPaused = stopped;
+    SyncAudioPauseState(app);
+    app.flyout.SetStoppedState(stopped);
+
+    if (stopped) {
+        if (app.renderHwnd && IsWindow(app.renderHwnd)) {
+            ShowWindow(app.renderHwnd, SW_HIDE);
+            ForceDesktopRepaint(app.attach);
+        }
+        std::vector<DesktopInputEvent> discard;
+        app.desktopInput.DrainEvents(discard);
+        ArmWaitTimer(app.frameTimer, 500);
+    } else {
+        auto now = std::chrono::steady_clock::now();
+        app.lastFrameTime = now;
+        if (renderBeforeShow && app.renderHwnd && IsWindow(app.renderHwnd) && !app.recoveryPending) {
+            float elapsed = std::chrono::duration<float>(now - app.startTime).count();
+            app.engine.RenderFrame(0.016f, elapsed);
+        }
+        if (app.renderHwnd && IsWindow(app.renderHwnd)) {
+            ShowWindow(app.renderHwnd,
+                       (app.config.mode == AttachMode::Windowed) ? SW_SHOW : SW_SHOWNOACTIVATE);
+            if (app.config.mode != AttachMode::Windowed) {
+                SyncWallpaperBounds(app.renderHwnd, app.attach);
+            }
+        }
+        ArmWaitTimer(app.frameTimer, 1);
+    }
+}
+
 bool SwitchToScene(AppState& app, SceneId newId, bool saveGeneral) {
     if (!IsSceneAvailable(newId)) return false;
+
+    const bool wasStopped = app.userPaused;
+    if (wasStopped && newId == app.config.activeScene && app.engine.ActiveScene() != nullptr) {
+        SetWallpaperStopped(app, false, false);
+        return true;
+    }
 
     // Detach hook callbacks BEFORE destroying old scene so WH_MOUSE_LL never touches dangling pointer!
     app.desktopInput.SetSceneHooks(nullptr, false, false);
@@ -181,7 +230,13 @@ bool SwitchToScene(AppState& app, SceneId newId, bool saveGeneral) {
     SceneParams loaded = LoadSceneParams(app.iniPath, probe->Descriptor());
     probe.reset();
 
+    // Selecting any wallpaper while stopped auto-resumes!
+    if (wasStopped) {
+        app.userPaused = false;
+    }
+
     if (!app.engine.SwitchScene(newId, loaded, IsAudioSystemPaused(app))) {
+        if (wasStopped) app.userPaused = true;
         return false;
     }
 
@@ -201,7 +256,12 @@ bool SwitchToScene(AppState& app, SceneId newId, bool saveGeneral) {
     if (saveGeneral) {
         SaveGeneralSettings(app.iniPath, {app.config.activeScene, app.config.targetFps});
     }
-    ArmWaitTimer(app.frameTimer, 1);
+
+    if (wasStopped) {
+        SetWallpaperStopped(app, false, true);
+    } else {
+        ArmWaitTimer(app.frameTimer, 1);
+    }
     return true;
 }
 
@@ -348,6 +408,9 @@ void PerformResize(AppState& app) {
     app.pendingResize = false;
     if (!app.renderHwnd || !IsWindow(app.renderHwnd)) return;
     RECT r = SyncWallpaperBounds(app.renderHwnd, app.attach);
+    if (app.userPaused) {
+        ShowWindow(app.renderHwnd, SW_HIDE);
+    }
     uint32_t w = static_cast<uint32_t>(std::max<LONG>(1, r.right - r.left));
     uint32_t h = static_cast<uint32_t>(std::max<LONG>(1, r.bottom - r.top));
     TaskbarMetrics tb = (app.config.mode == AttachMode::Windowed) ? TaskbarMetrics{} : QueryPrimaryTaskbarMetrics();
@@ -402,8 +465,12 @@ bool RecreateAndReattach(AppState& app) {
     BindDesktopInputToActiveScene(app);
     app.recoveryPending = false;
     if (app.controllerHwnd) KillTimer(app.controllerHwnd, TIMER_REATTACH_RETRY);
+    if (app.userPaused) {
+        ShowWindow(app.renderHwnd, SW_HIDE);
+        ForceDesktopRepaint(app.attach);
+    }
     AddOrRefreshTrayIcon(app);
-    ArmWaitTimer(app.frameTimer, 1);
+    ArmWaitTimer(app.frameTimer, app.userPaused ? 500 : 1);
     return true;
 }
 
@@ -414,7 +481,7 @@ void ShowTrayMenu(AppState& app) {
 
     std::wstring status = std::to_wstring(app.engine.Width()) + L"x" + std::to_wstring(app.engine.Height()) + L"  •  ";
     if (app.recoveryPending) status += L"Re-attaching...";
-    else if (app.userPaused) status += L"Paused";
+    else if (app.userPaused) status += L"Stopped";
     else if (app.sessionLocked) status += L"Paused (Locked)";
     else if (app.displayOff) status += L"Paused (Display Off)";
     else if (app.occluded) status += L"Paused (Covered)";
@@ -434,7 +501,7 @@ void ShowTrayMenu(AppState& app) {
     }
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sceneMenu), L"Wallpaper");
     AppendMenuW(menu, MF_STRING, ID_TRAY_CONTROLS, L"Controls...");
-    AppendMenuW(menu, MF_STRING, ID_TRAY_PAUSE, app.userPaused ? L"Resume" : L"Pause");
+    AppendMenuW(menu, MF_STRING, ID_TRAY_PAUSE, app.userPaused ? L"Resume Wallpaper" : L"Stop Wallpaper");
 
     HMENU fpsMenu = CreatePopupMenu();
     AppendMenuW(fpsMenu, MF_STRING | (app.config.targetFps == 24 ? MF_CHECKED : 0), ID_TRAY_FPS_24, L"24 FPS (Low Power)");
@@ -528,9 +595,7 @@ LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 app->flyout.ShowNearCursor();
                 break;
             case ID_TRAY_PAUSE:
-                app->userPaused = !app->userPaused;
-                SyncAudioPauseState(*app);
-                if (!app->userPaused) ArmWaitTimer(app->frameTimer, 1);
+                SetWallpaperStopped(*app, !app->userPaused);
                 break;
             case ID_TRAY_FPS_24: app->config.targetFps = 24; SaveGeneralSettings(app->iniPath, {app->config.activeScene, 24}); break;
             case ID_TRAY_FPS_30: app->config.targetFps = 30; SaveGeneralSettings(app->iniPath, {app->config.activeScene, 30}); break;
@@ -875,6 +940,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 }
                 ArmWaitTimer(app.frameTimer, 1);
             }
+        },
+        [&app]() {
+            SetWallpaperStopped(app, !app.userPaused);
         });
 
     app.renderHwnd = CreateWallpaperRenderWindow(app);
