@@ -64,12 +64,27 @@ void DesktopInputHook::SetSceneHooks(HitTestFn hitTestDrag, bool wantsWheel, boo
 }
 
 void DesktopInputHook::PushEvent(const DesktopInputEvent& ev) {
+    bool shouldPost = true;
     {
         std::lock_guard<std::mutex> lock(m_queueMutex);
-        if (m_queue.size() >= 128) m_queue.pop_front();
-        m_queue.push_back(ev);
+        // Coalesce consecutive DragMove events (prevents 1000 Hz mouse-move queue flooding
+        // while preserving exact cumulative dx/dy deltas and latest cursor UV).
+        if (ev.type == DesktopInputType::DragMove && !m_queue.empty() &&
+            m_queue.back().type == DesktopInputType::DragMove) {
+            auto& back = m_queue.back();
+            back.u = ev.u;
+            back.v = ev.v;
+            back.dxPx += ev.dxPx;
+            back.dyPx += ev.dyPx;
+            back.screenW = ev.screenW;
+            back.screenH = ev.screenH;
+            shouldPost = false;
+        } else {
+            if (m_queue.size() >= 128) m_queue.pop_front();
+            m_queue.push_back(ev);
+        }
     }
-    if (m_notifyHwnd) {
+    if (shouldPost && m_notifyHwnd) {
         PostMessageW(m_notifyHwnd, WM_SUITE_DESKTOP_INPUT, 0, 0);
     }
 }

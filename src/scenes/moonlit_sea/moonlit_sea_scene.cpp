@@ -402,9 +402,22 @@ public:
                 m_moonPosXAtomic.store(nextPos, std::memory_order_relaxed);
                 m_skyCacheDirty = true;
                 params.Set("MoonPosX", nextPos);
-                outParamsDirty = true;
+                // Do NOT set outParamsDirty here — saving INI synchronously on DragMove
+                // causes disk I/O stalls at 125-1000 Hz! Persist strictly on DragEnd.
             }
         } else if (ev.type == DesktopInputType::DragEnd && m_draggingMoon) {
+            if (ev.screenW > 0) {
+                float du = ev.u - m_dragStartU;
+                float nextPos = std::clamp(m_dragStartMoonX + du / 0.30f, -1.0f, 1.0f);
+                if (std::fabs(nextPos) < 0.025f) nextPos = 0.0f;
+                if (std::fabs(nextPos - m_moonPosX) > 1e-4f) {
+                    m_moonPosX = nextPos;
+                    m_lastParamMoonPosX = nextPos;
+                    m_hasSeenParamMoon = true;
+                    m_moonPosXAtomic.store(nextPos, std::memory_order_relaxed);
+                    m_skyCacheDirty = true;
+                }
+            }
             m_draggingMoon = false;
             params.Set("MoonPosX", m_moonPosX);
             outParamsDirty = true;
