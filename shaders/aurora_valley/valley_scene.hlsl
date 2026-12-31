@@ -412,8 +412,8 @@ BakeOut PSMainBake(VSOut inp) {
         float3 albedo = lerp(needleCol, snowCol, snowCap * 0.62);
 
         float crownAO = 0.24 + 0.76 * smoothstep(0.04, 0.84, ty);
-        float3 moonLight = float3(0.38, 0.48, 0.64) * ndlMoon * (0.22 + 0.78 * moonShadow);
-        float3 nightFill = float3(0.042, 0.064, 0.098);
+        float3 moonLight = float3(0.34, 0.43, 0.58) * ndlMoon * (0.22 + 0.78 * moonShadow);
+        float3 nightFill = float3(0.036, 0.055, 0.086);
 
         float rim = pow(1.0 - saturate(dot(N, -rd)), 3.0) * smoothstep(0.24, 0.92, ty);
         float rimWeight = rim * (0.30 + 0.70 * snowCap);
@@ -475,9 +475,9 @@ BakeOut PSMainBake(VSOut inp) {
     albedo *= lerp(1.0, lerp(0.38, 0.88, gladeNoise), nearUnderForest * 0.74);
 
     float ndlMoon = saturate(dot(microN, MOON_DIR));
-    float3 moonLight = float3(0.46, 0.56, 0.72) * ndlMoon * (0.24 + 0.76 * moonShadow);
+    float3 moonLight = float3(0.39, 0.48, 0.64) * ndlMoon * (0.24 + 0.76 * moonShadow);
     float hemi = 0.40 + 0.60 * saturate(microN.y);
-    float3 nightFill = float3(0.070, 0.098, 0.148) * hemi;
+    float3 nightFill = float3(0.056, 0.080, 0.124) * hemi;
 
     float3 V = -rd;
     float3 H = normalize(MOON_DIR + V);

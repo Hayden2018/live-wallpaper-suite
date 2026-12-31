@@ -242,8 +242,8 @@ public:
         cb.visualA[3] = m_valleyMist;
 
         cb.visualB[0] = static_cast<float>(m_palette);
-        cb.visualB[1] = 0.40f + 0.22f * m_auroraIntensity;
-        cb.visualB[2] = 1.24f;
+        cb.visualB[1] = 0.36f + 0.20f * m_auroraIntensity;
+        cb.visualB[2] = 0.94f;
         cb.visualB[3] = 0.0f;
 
         for (size_t i = 0; i < AURORA_MAX_EXCITES; ++i) {
