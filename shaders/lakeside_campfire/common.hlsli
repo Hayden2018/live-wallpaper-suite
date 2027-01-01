@@ -45,12 +45,6 @@ float Hash21(float2 p) {
     return frac((p3.x + p3.y) * p3.z);
 }
 
-float2 Hash22(float2 p) {
-    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return frac((p3.xx + p3.yz) * p3.zy);
-}
-
 float Hash31(float3 p) {
     p = frac(p * 0.1031);
     p += dot(p, p.zyx + 31.32);
@@ -106,19 +100,6 @@ float Fbm2D(float2 p, int octaves) {
         if (i >= octaves) break;
         val += amp * Noise2D(p);
         p = mul(rot, p) * 2.04 + float2(17.1, 31.7);
-        amp *= 0.5;
-    }
-    return val;
-}
-
-float Fbm3D(float3 p, int octaves) {
-    float val = 0.0;
-    float amp = 0.5;
-    [unroll]
-    for (int i = 0; i < 4; ++i) {
-        if (i >= octaves) break;
-        val += amp * Noise3D(p);
-        p = p * 2.05 + float3(13.7, 29.3, 47.1);
         amp *= 0.5;
     }
     return val;

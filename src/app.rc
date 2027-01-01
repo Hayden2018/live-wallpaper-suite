@@ -55,7 +55,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "Hayden2018"
-            VALUE "FileDescription",  "Live Wallpaper Suite — 7-in-1 Procedural Direct3D 11 Dynamic Wallpapers"
+            VALUE "FileDescription",  "Live Wallpaper Suite — 8-in-1 Procedural Direct3D 11 Dynamic Wallpapers"
             VALUE "FileVersion",      "1.0.0.0"
             VALUE "InternalName",     "LiveWallpaperSuite"
             VALUE "LegalCopyright",   "Copyright (c) 2027 Hayden2018 (MIT License)"

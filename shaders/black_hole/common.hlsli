@@ -72,18 +72,6 @@ float fbm3D_3(float3 p) {
     return v;
 }
 
-float fbm3D_4(float3 p) {
-    float v = 0.0;
-    float amp = 0.5;
-    [unroll]
-    for (int i = 0; i < 4; ++i) {
-        v += amp * noise3D(p);
-        p = p * 2.04 + float3(13.7, -9.2, 7.1);
-        amp *= 0.5;
-    }
-    return v;
-}
-
 float3 acesFilm(float3 x) {
     return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }

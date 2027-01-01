@@ -1,10 +1,14 @@
 build/
 build-*/
+build_check_*/
 out/
 .vs/
 *.user
 *.suo
 *.log
-settings.ini
+*.ini
 *.png
+*.tmp
+*.bak
+*.old*
 *.running.exe

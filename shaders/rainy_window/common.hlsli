@@ -78,11 +78,6 @@ float2 UvToGlass(float2 uv, float aspect) {
     return float2((uv.x - 0.5) * aspect * hUnits, uv.y * hUnits);
 }
 
-float2 GlassToUv(float2 g, float aspect) {
-    float hUnits = GetGlassHeightUnits(aspect);
-    return float2(g.x / max(aspect * hUnits, 1e-4) + 0.5, g.y / max(hUnits, 1e-4));
-}
-
 // High-quality deterministic hashes & 2D noise (zero grid periodicity)
 float hash11(float p) {
     p = frac(p * 0.1031);
@@ -95,12 +90,6 @@ float hash12(float2 p) {
     float3 p3 = frac(float3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return frac((p3.x + p3.y) * p3.z);
-}
-
-float2 hash22(float2 p) {
-    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return frac((p3.xx + p3.yz) * p3.zy);
 }
 
 float3 hash32(float2 p) {

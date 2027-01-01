@@ -2,7 +2,7 @@
 
 // core/suite_engine.h
 // Owns the single shared Direct3D 11 device, context, and swapchain across all
-// 7 scenes, performing lazy tear-down/init scene switching with zero desktop flash,
+// 8 scenes, performing lazy tear-down/init scene switching with zero desktop flash,
 // device-lost recovery, headless WIC PNG preview rendering, and --test-switch-all!
 
 #include "core/desktop_host.h"

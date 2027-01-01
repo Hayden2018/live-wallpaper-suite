@@ -85,18 +85,6 @@ float Fbm3(float2 p) {
     return v;
 }
 
-float SdBox(float2 p, float2 b) {
-    float2 d = abs(p) - b;
-    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-}
-
-float SdSegment(float2 p, float2 a, float2 b) {
-    float2 pa = p - a;
-    float2 ba = b - a;
-    float h = saturate(dot(pa, ba) / max(1e-6, dot(ba, ba)));
-    return length(pa - ba * h);
-}
-
 float3 AcesFilm(float3 x) {
     const float a = 2.51;
     const float b = 0.03;

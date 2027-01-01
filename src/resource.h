@@ -2,7 +2,7 @@
 
 // resource.h
 // Non-overlapping pre-reserved RCDATA / ICON resource ID blocks for
-// LiveWallpaperSuite.exe so all 7 scenes compile and embed cleanly in parallel
+// LiveWallpaperSuite.exe so all 8 scenes compile and embed cleanly in parallel
 // without editing shared resource headers.
 //
 // Reserved ID Map:

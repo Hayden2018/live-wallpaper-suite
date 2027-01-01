@@ -476,7 +476,6 @@ public:
         m_waveAccum = 0.0f;
         m_rainAccum = 0.0f;
         m_previewSplashFeed = false;
-        m_benchGpu = false;
         m_bedCacheDirty = true;
         m_cachedBedW = 0;
         m_cachedBedH = 0;
@@ -597,8 +596,6 @@ public:
                 params.Set("RainIntensity", Clamp01(static_cast<float>(_wtof(a.substr(7).c_str()))));
             } else if (a == L"--splash" || a == L"--feed") {
                 m_previewSplashFeed = true;
-            } else if (a == L"--bench-gpu") {
-                m_benchGpu = true;
             }
         }
     }
@@ -619,10 +616,6 @@ public:
                          float dtSec, float /*elapsedSec*/) override {
         if (!m_context || !backBufferRtv || !m_vsBed) return;
         StepSimulation(dtSec);
-        if (m_benchGpu) {
-            m_benchGpu = false;
-            RunGpuTimestampBenchmark(backBufferRtv, outW, outH, m_simTime);
-        }
         RenderScenePasses(backBufferRtv, outW, outH, m_simTime);
     }
 
@@ -2142,59 +2135,6 @@ private:
         }
     }
 
-    void RunGpuTimestampBenchmark(ID3D11RenderTargetView* targetRtv, uint32_t outW, uint32_t outH, float elapsedSec) {
-        D3D11_QUERY_DESC dqDesc{};
-        dqDesc.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
-        D3D11_QUERY_DESC tsDesc{};
-        tsDesc.Query = D3D11_QUERY_TIMESTAMP;
-
-        ComPtr<ID3D11Query> qDisjoint, qStart, qEnd;
-        if (FAILED(m_device->CreateQuery(&dqDesc, &qDisjoint)) ||
-            FAILED(m_device->CreateQuery(&tsDesc, &qStart)) ||
-            FAILED(m_device->CreateQuery(&tsDesc, &qEnd))) {
-            return;
-        }
-
-        auto measureBatch = [&](int warmup, int iters, bool forceBake) -> double {
-            std::vector<double> samples;
-            samples.reserve(static_cast<size_t>(iters));
-            for (int i = 0; i < warmup + iters; ++i) {
-                if (forceBake) m_bedCacheDirty = true;
-                m_context->Begin(qDisjoint.Get());
-                m_context->End(qStart.Get());
-                RenderScenePasses(targetRtv, outW, outH, elapsedSec + static_cast<float>(i) * (1.0f / 60.0f));
-                m_context->End(qEnd.Get());
-                m_context->End(qDisjoint.Get());
-                m_context->Flush();
-
-                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
-                while (m_context->GetData(qDisjoint.Get(), &disjoint, sizeof(disjoint), 0) == S_FALSE) {
-                    Sleep(0);
-                }
-                UINT64 t0 = 0, t1 = 0;
-                while (m_context->GetData(qStart.Get(), &t0, sizeof(t0), 0) == S_FALSE) { Sleep(0); }
-                while (m_context->GetData(qEnd.Get(),   &t1, sizeof(t1), 0) == S_FALSE) { Sleep(0); }
-
-                if (i >= warmup && !disjoint.Disjoint && disjoint.Frequency > 0) {
-                    double ms = static_cast<double>(t1 - t0) * 1000.0 / static_cast<double>(disjoint.Frequency);
-                    samples.push_back(ms);
-                }
-            }
-            if (samples.empty()) return -1.0;
-            std::sort(samples.begin(), samples.end());
-            return samples[samples.size() / 2];
-        };
-
-        // Measure steady-state cached frames vs uncached bake-every-frame
-        double cachedMedianMs = measureBatch(10, 60, false);
-        double bakeMedianMs   = measureBatch(3,  15, true);
-
-        wchar_t buf[256]{};
-        swprintf_s(buf, L"KoiPond GPU Bench (%ux%u, floor=%d, mood=%d): steady_cached=%.3f ms | bake_frame=%.3f ms",
-                   outW, outH, m_floorStyle, m_mood, cachedMedianMs, bakeMedianMs);
-        Logger::Info(buf);
-    }
-
     SceneDescriptor m_desc{};
 
     ID3D11Device* m_device = nullptr;
@@ -2214,7 +2154,6 @@ private:
     bool  m_soundEnabled = false;
     float m_soundVolume = 0.60f;
     bool  m_previewSplashFeed = false;
-    bool  m_benchGpu = false;
 
     bool     m_bedCacheDirty = true;
     uint32_t m_cachedBedW = 0;

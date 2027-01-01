@@ -73,3 +73,7 @@ Output: `build\LiveWallpaperSuite.exe` (100% standalone — runs anywhere withou
    - `scene.cmake` (append sources to `SUITE_SCENE_SOURCES`, call `suite_add_cso(...)`, define `SUITE_HAS_<UPPER_ID>`, append `.hlsl`/`.rc` to `SUITE_RC_DEPENDS`)
    - `<name>_scene.cpp` implementing `suite::IWallpaperScene` (`Descriptor()` declares sliders/pills/toggles/hidden keys; `Init`/`Resize`/`UpdateAndRender`/`Shutdown`; optional `StepSimulation`, `HitTestSwallowDrag`, `OnDesktopInput`, and `suite::WasapiAudioEngine`).
 4. **Build:** Run `build.bat Release` — CMake automatically precompiles all `.cso` shaders, embeds RCDATA, wires the scene into the 2-row tray switcher, and persists its controls to `settings.ini`.
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

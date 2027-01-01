@@ -23,23 +23,10 @@ cbuffer FrameCB : register(b0) {
     float4 g_exciteData[MAX_EXCITES];
 };
 
-float hash11(float p) {
-    p = frac(p * 0.1031);
-    p *= p + 33.33;
-    p *= p + p;
-    return frac(p);
-}
-
 float hash12(float2 p) {
     float3 p3 = frac(float3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return frac((p3.x + p3.y) * p3.z);
-}
-
-float2 hash22(float2 p) {
-    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return frac((p3.xx + p3.yz) * p3.zy);
 }
 
 float3 hash32(float2 p) {
@@ -112,22 +99,6 @@ float ridgedNoise2(float2 p) {
         weight = saturate(n * 1.6);
         sum += n * amp;
         p = mul(ROT2, p) * 2.12 + float2(9.2, 4.7);
-        amp *= 0.48;
-    }
-    return sum;
-}
-
-float ridgedNoise2_5(float2 p) {
-    float sum = 0.0;
-    float amp = 0.54;
-    float weight = 1.0;
-    [unroll]
-    for (int i = 0; i < 5; ++i) {
-        float n = 1.0 - abs(valueNoise2(p) * 2.0 - 1.0);
-        n = n * n * weight;
-        weight = saturate(n * 1.65);
-        sum += n * amp;
-        p = mul(ROT2, p) * 2.08 + float2(7.3, 11.4);
         amp *= 0.48;
     }
     return sum;

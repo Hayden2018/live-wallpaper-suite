@@ -299,10 +299,6 @@ public:
                          uint32_t outW, uint32_t outH,
                          float dtSec, float elapsedSec) override {
         if (!m_context || !backBufferRtv || !m_vsSky) return;
-        if (m_benchGpu) {
-            m_benchGpu = false;
-            RunGpuTimestampBenchmark(backBufferRtv, outW, outH, elapsedSec);
-        }
         UpdateSimulation(dtSec, false);
         RenderPasses(backBufferRtv, outW, outH, elapsedSec);
     }
@@ -406,8 +402,6 @@ public:
                 params.Set("CamPitch", std::clamp(static_cast<float>(_wtof(arg.substr(8).c_str())), MIN_PITCH, MAX_PITCH));
             } else if (arg.rfind(L"--zoom=", 0) == 0) {
                 params.Set("CamZoom", std::clamp(static_cast<float>(_wtof(arg.substr(7).c_str())), MIN_ZOOM, MAX_ZOOM));
-            } else if (arg == L"--bench-gpu") {
-                m_benchGpu = true;
             }
         }
         ApplyParams(params, true);
@@ -1244,78 +1238,6 @@ private:
         }
     }
 
-    void RunGpuTimestampBenchmark(ID3D11RenderTargetView* targetRtv, uint32_t outW, uint32_t outH, float baseElapsedSec) {
-        D3D11_QUERY_DESC qDisjDesc{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-        D3D11_QUERY_DESC qTsDesc{D3D11_QUERY_TIMESTAMP, 0};
-        ComPtr<ID3D11Query> qDisj, qStart, qEnd;
-        if (FAILED(m_device->CreateQuery(&qDisjDesc, &qDisj)) ||
-            FAILED(m_device->CreateQuery(&qTsDesc,   &qStart)) ||
-            FAILED(m_device->CreateQuery(&qTsDesc,   &qEnd))) {
-            return;
-        }
-
-        auto measureFrame = [&](bool forceSkyDirty, float tSec, double& outMs) -> bool {
-            if (forceSkyDirty) m_skyCacheDirty = true;
-            m_context->Begin(qDisj.Get());
-            m_context->End(qStart.Get());
-            RenderPasses(targetRtv, outW, outH, tSec);
-            m_context->End(qEnd.Get());
-            m_context->End(qDisj.Get());
-            m_context->Flush();
-
-            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjData{};
-            UINT64 t0 = 0, t1 = 0;
-            while (m_context->GetData(qDisj.Get(), &disjData, sizeof(disjData), 0) == S_FALSE) { Sleep(0); }
-            while (m_context->GetData(qStart.Get(), &t0, sizeof(t0), 0) == S_FALSE) { Sleep(0); }
-            while (m_context->GetData(qEnd.Get(),   &t1, sizeof(t1), 0) == S_FALSE) { Sleep(0); }
-            if (disjData.Disjoint || disjData.Frequency == 0 || t1 < t0) return false;
-            outMs = (static_cast<double>(t1 - t0) * 1000.0) / static_cast<double>(disjData.Frequency);
-            return true;
-        };
-
-        // Warmup GPU clocks + measure dirty-sky (camera moving) vs steady-state cached-sky idle
-        double dummy = 0.0;
-        for (int i = 0; i < 12; ++i) {
-            measureFrame(i == 0, baseElapsedSec + i * (1.0f / 60.0f), dummy);
-        }
-
-        std::vector<double> dirtySamples;
-        for (int i = 0; i < 15; ++i) {
-            double ms = 0.0;
-            if (measureFrame(true, baseElapsedSec + i * (1.0f / 60.0f), ms)) dirtySamples.push_back(ms);
-        }
-        // Prime cache cleanly once before idle measurement
-        measureFrame(true, baseElapsedSec, dummy);
-
-        std::vector<double> idleSamples;
-        for (int i = 0; i < 60; ++i) {
-            double ms = 0.0;
-            if (measureFrame(false, baseElapsedSec + (i + 1) * (1.0f / 60.0f), ms)) idleSamples.push_back(ms);
-        }
-
-        auto stats = [](std::vector<double>& s, double& outMed, double& outAvg, double& outMin) {
-            if (s.empty()) { outMed = outAvg = outMin = -1.0; return; }
-            std::sort(s.begin(), s.end());
-            outMin = s.front();
-            outMed = s[s.size() / 2];
-            double sum = 0.0;
-            for (double v : s) sum += v;
-            outAvg = sum / static_cast<double>(s.size());
-        };
-
-        double dirtyMed = 0.0, dirtyAvg = 0.0, dirtyMin = 0.0;
-        double idleMed  = 0.0, idleAvg  = 0.0, idleMin  = 0.0;
-        stats(dirtySamples, dirtyMed, dirtyAvg, dirtyMin);
-        stats(idleSamples,  idleMed,  idleAvg,  idleMin);
-
-        wchar_t msg[256]{};
-        swprintf_s(msg, L"SolarSystem GPU Timestamp (%ux%u): idle_cached med=%.3fms avg=%.3fms min=%.3fms | sky_dirty med=%.3fms avg=%.3fms | ast_tris=%u sphere_tris=%u",
-                   outW, outH, idleMed, idleAvg, idleMin, dirtyMed, dirtyAvg,
-                   (m_asteroidMesh.indexCount / 3) * m_asteroidCount,
-                   m_sphereMesh.indexCount / 3);
-        Logger::Info(msg);
-    }
-
     SceneDescriptor m_desc;
     ID3D11Device* m_device = nullptr;
     ID3D11DeviceContext* m_context = nullptr;
@@ -1364,7 +1286,6 @@ private:
     float    m_skyCachedZoom        = 0.0f;
     float    m_skyCachedTaskbarNdc  = 0.0f;
     float    m_skyCachedStarDensity = -1.0f;
-    bool     m_benchGpu             = false;
 
     ComPtr<ID3D11Texture2D>          m_sceneDepthTex;
     ComPtr<ID3D11DepthStencilView>   m_sceneDsv;
