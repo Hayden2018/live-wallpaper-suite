@@ -1,78 +1,62 @@
 # Live Wallpaper Suite
 
-A standalone **Windows 10/11 C++20 / Win32 / Direct3D 11** 8-in-1 dynamic desktop wallpaper suite compiled into a single zero-dependency executable (`LiveWallpaperSuite.exe`, static `-MT` CRT, all 86 HLSL shaders precompiled to `/O3` DXBC `.cso` at build time and embedded as `RCDATA`).
+A lightweight, interactive live wallpaper collection for **Windows 10/11** — featuring **8 scenes** you can switch between in a single click from a clean Windows 11 system tray menu.
 
-## Included Wallpapers (8)
+- **Instant Switching & Pause:** Swap wallpapers effortlessly from the tray flyout, tweak per-scene moods, sliders, and ambient sound, or hit **Stop / Resume** anytime to return to your regular desktop wallpaper.
+- **Interactive Desktop:** Drag the moon, orbit the solar system or black hole, push floating lily pads, feed koi, trigger shooting stars, brighten the aurora, or launch fireworks — all without interfering with your desktop icons or selection box.
+- **Built for Efficiency:** Automatically pauses at 0% GPU and audio usage whenever your desktop is covered, locked, or the display turns off, and auto-ducks audio when other apps play sound. Every scene runs well under **`0.60 ms`** at 1080p on an RTX 4090 and stays smooth even on integrated graphics.
+- **Minimal Native Footprint:** Written from scratch in **C++20, Win32, and Direct3D 11** and packed into a **single ~4.2 MiB zero-dependency executable** — no installer, no background web engine, and no external assets required.
 
-| ID | Name | Highlights & Interactions |
-|---|---|---|
-| `moonlit_sea` | **Moonlit Sea** | NASA LRO 2K Full Moon, cached night sky, drifting silver-lined clouds, 22-octave raymarched ocean with GGX moonglade, draggable Moon, procedural stereo ocean waves audio |
-| `koi_pond` | **Koi Pond** | Top-down 3D Nishikigoi koi, cached DoF-blurred riverbed & 220 boulders, 2D wave-equation water, sculpted lily pads + lotus blossoms, River Sand / Dark Pebbles floors, Sunlit / Golden / Moonlit moods, draggable lily pads, hover ripples, double-click feed koi, stone splash audio |
-| `solar_system` | **Solar System** | Boiling HDR Sun + corona bloom, cached 3D Milky Way sky, 8 planets + Earth's Moon, Saturn & Uranus rings with shadows, 2,200 faceted GPU-instanced asteroids, Sun-drag perspective orbiting + scroll zoom |
-| `black_hole` | **Black Hole** | 5-MRT static Schwarzschild geodesic crossing cache + live rotating relativistic accretion disk, billowing 3D dark dust torus, razor-thin photon ring, Gargantua Gold / Blue Quasar / Crimson Void themes, drag-orbit + scroll zoom |
-| `aurora_valley` | **Aurora Valley** | Cached 3-MRT 3D snow-mantled alpine massif, native-res cached starfield, half-res volumetric aurora with dilated ridge bleed, snow-dusted 3D spruce forest, meandering S-curve glacial river, 3 aurora palettes, single-click bare sky aurora excitation |
-| `rainy_window` | **Rainy Window** | 5-pass HDR neon bokeh cityscape (adjustable Bokeh Size), 16-strip GPU-binned refracting plano-convex raindrops, glass mist, Tokyo Neon / Warm Amber / Midnight Blue moods, click-to-add-raindrops, stereo rain-on-glass audio |
-| `lakeside_campfire` | **Campfire** | 3-MRT cached starry sky & 1024×1024 wet/dry PBR river shingle + panoramic reflection LUT, half-res 3D curl-volume flames, alligator-charred logs, Milky Way / Moonlit (horizontal-draggable NASA Moon + slender lake reflection) / Faint Aurora moods, lake click ripple, single-click sky meteor, crackling fire + lake audio |
-| `fireworks` | **Fireworks** | 3 iconic taskbar-seated skylines — **Sydney** (Harbour Bridge + Opera House), **Hong Kong** (Bank of China Tower + Two IFC + HKCEC + Victoria Peak), and **Paris** (golden Eiffel Tower + Arc de Triomphe + Haussmann blocks) — with GPU-instanced 3D ballistic HDR shells (Chrysanthemum, Golden Willow, Dual-Core Peony, Palm Strobe, Crackling Crossette), firelit smoke, dynamic flash rim-lighting, instant bare-sky click bursts, stereo burst & crackle audio |
+> **Quick Start:** Download `LiveWallpaperSuite.exe` from the [latest release](https://github.com/Hayden2018/live-wallpaper-suite/releases/latest) and run it directly. Right-click or left-click the system tray icon to switch scenes and customize settings.
 
-## 1080p GPU Performance (`--bench-all-gpu`)
+## Included Wallpapers
 
-Every scene is engineered to stay **well under `0.60 ms` @ `1920×1080`** on desktop GPUs (and run smoothly even on integrated graphics) via static sky/terrain/geodesic caching, prebaked 3D curl volumes, and half-resolution volumetric passes with native-resolution depth occlusion.
+| Wallpaper | Description |
+|---|---|
+| **Moonlit Sea** | A tranquil night ocean beneath a detailed full moon and drifting silver-lined clouds, with moonlight shimmering across the waves. Drag the moon anywhere in the sky and toggle gentle ocean wave ambience. |
+| **Koi Pond** | A crystal-clear top-down pond with swimming koi, floating lily pads, lotus blossoms, and switchable river-sand or dark-pebble beds under sunlit, golden-hour, or moonlit lighting. Drag lily pads to bump others aside, ripple the water on click or hover, double-click to feed the koi, and toggle pebble-splash sound effects. |
+| **Solar System** | A living miniature solar system with a glowing Sun, all eight planets, Earth's Moon, ringed Saturn and Uranus, a drifting asteroid belt, and a starry Milky Way backdrop. Drag the Sun to change perspective, scroll to zoom in or out, adjust orbital speed, and toggle orbit rings. |
+| **Black Hole** | A glowing accretion disk bent by gravity around a dark event horizon, wrapped in swirling dust lanes and a crisp ring of light. Choose between Gargantua Gold, Blue Quasar, and Crimson Void themes, drag to orbit freely, and scroll to zoom. |
+| **Aurora Valley** | Shimmering northern lights dancing over snow-capped alpine peaks, a winter pine forest, and a winding glacial river reflecting the sky. Switch between three aurora color palettes and click the night sky to spark brighter waves of aurora. |
+| **Rainy Window** | Soft, dreamy city lights glowing through a misty night windowpane traced with falling raindrops. Pick from Tokyo Neon, Warm Amber, or Midnight Blue moods, adjust bokeh blur size, click the glass to add raindrops, and toggle stereo rain-on-glass audio. |
+| **Campfire** | A cozy crackling campfire along a quiet mountain lake, casting warm firelight over glistening shoreline pebbles beneath a Milky Way, moonlit sky, or faint aurora. Drag the moon horizontally in Moonlit mode, click the lake for ripples, click the sky for shooting stars, and toggle crackling fire ambience. |
+| **Fireworks** | Festive fireworks bursting across the night sky above three iconic city skylines — **Sydney**, **Hong Kong**, or **Paris** — resting cleanly above the taskbar. Tune launch intensity, click anywhere in the sky to set off an instant firework, and toggle stereo firework sound effects. |
 
-Measured via `LiveWallpaperSuite.exe --bench-all-gpu --sound=off` (`D3D11_QUERY_TIMESTAMP`, 15 warmup frames + 60 steady-state frames @ 60 FPS on an **NVIDIA GeForce RTX 4090**):
+## 1080p Performance
 
-| Scene | Min (ms) | Median (ms) | Avg (ms) | P95 (ms) | Key GPU Optimization |
-|---|---:|---:|---:|---:|---|
-| `solar_system` | `0.089` | **`0.092`** | `0.141` | `0.282` | Cached Milky Way sky (`CopyResource` idle blit) + 8-tri faceted asteroids |
-| `fireworks` | `0.098` | **`0.106`** | `0.164` | `0.365` | GPU-instanced HDR streaks + analytic skylines + 2-scale bloom |
-| `moonlit_sea` | `0.172` | **`0.174`** | `0.203` | `0.258` | Cached night sky + analytic GGX ocean raymarch |
-| `rainy_window` | `0.184` | **`0.193`** | `0.254` | `0.439` | 16-strip GPU-binned raindrops + half-res HDR bokeh |
-| `black_hole` | `0.227` | **`0.243`** | `0.302` | `0.498` | 5-MRT static 208-step Schwarzschild geodesic crossing cache (**27.4×** faster) |
-| `aurora_valley` | `0.239` | **`0.263`** | `0.288` | `0.390` | 3-MRT valley cache + native-res star cache + half-res aurora (**5.7×** faster) |
-| `koi_pond` | `0.306` | **`0.311`** | `0.451` | `0.756` | Cached DoF riverbed & 220 boulders + analytic capillary wavelets |
-| `lakeside_campfire` | `0.342` | **`0.369`** | `0.427` | `0.616` | 3-MRT sky/PBR shingle cache + 64³ 3D curl volume + half-res flames (**11.2×** faster) |
+Every wallpaper is tuned to stay **well under `0.60 ms` per frame at 1920×1080** so it uses minimal power even during continuous desktop viewing.
 
-## Features
-- **Instant Scene Switching & Stop/Resume:** Windows 11 Acrylic + Direct2D Fluent tray flyout with a symmetrical **4×2 (8-pill) switcher grid**, dynamically generated per-scene controls, and a bottom **Stop / Resume Wallpaper** button that cleanly reveals your original static Windows wallpaper at 0% GPU/audio (clicking any wallpaper pill auto-resumes). Switching tears down outgoing scene GPU & audio resources cleanly inside one shared D3D11 device/swapchain.
-- **Sub-300 ms Cold Startup:** All shaders are precompiled at build time with `fxc.exe /O3 /Ges /Qstrip_reflect /Qstrip_debug` into embedded `.cso` RCDATA (with live disk `Reload Shaders` fallback).
-- **0% GPU/Audio When Idle:** Automatically pauses rendering and stops/resets WASAPI audio when the desktop is covered by a maximized window, locked, display-off, or muted, and auto-ducks when another app plays audio.
-- **Native Desktop Priority:** `WH_MOUSE_LL` + Windows MSAA icon priority leaves desktop icons, Explorer's marquee selection box, and `Ctrl+Scroll` icon resizing 100% untouched.
-- **Unified Persistence:** Saves `[General]` (`ActiveScene`, `FPS`) and `[Scene.<id>]` settings to `settings.ini` next to the executable.
+Measured at `1920×1080` (60 steady-state frames per scene, hardware GPU timestamps on an **NVIDIA GeForce RTX 4090**):
 
-## Building
+| Wallpaper | Min (ms) | Median (ms) | Avg (ms) | P95 (ms) |
+|---|---:|---:|---:|---:|
+| **Solar System** | `0.089` | **`0.092`** | `0.141` | `0.282` |
+| **Fireworks** | `0.098` | **`0.106`** | `0.164` | `0.365` |
+| **Moonlit Sea** | `0.172` | **`0.174`** | `0.203` | `0.258` |
+| **Rainy Window** | `0.184` | **`0.193`** | `0.254` | `0.439` |
+| **Black Hole** | `0.227` | **`0.242`** | `0.274` | `0.412` |
+| **Aurora Valley** | `0.239` | **`0.263`** | `0.288` | `0.390` |
+| **Koi Pond** | `0.306` | **`0.311`** | `0.451` | `0.756` |
+| **Campfire** | `0.342` | **`0.369`** | `0.427` | `0.616` |
 
-Requires Visual Studio 2022+ C++ Build Tools (x64), CMake 3.20+, Ninja, and Windows 10/11 SDK (`fxc.exe`).
+## Building from Source
+
+Requires Visual Studio 2022+ C++ Build Tools (x64), CMake 3.20+, Ninja, and the Windows 10/11 SDK (`fxc.exe`).
 
 ```bat
 build.bat Release
 ```
 
-Output: `build\LiveWallpaperSuite.exe` (100% standalone — runs anywhere without `shaders/` or `assets/`).
+Output: `build\LiveWallpaperSuite.exe` (completely standalone — move or run it from anywhere).
 
-## CLI Flags
+## Adding a New Wallpaper
 
-- `--scene=<id>` — launch or preview a specific scene (`moonlit_sea`, `koi_pond`, `solar_system`, `black_hole`, `aurora_valley`, `rainy_window`, `lakeside_campfire`, `fireworks`)
-- `--windowed` — run in a normal resizable window instead of attaching to the desktop
-- `--duration=<sec>` — exit cleanly after `<sec>` seconds (useful for smoke tests)
-- `--sound=off` — force all scene audio off
-- `--fps=<24|30|60>` / `--scale=<0.25..1.0>` — override frame rate or internal render scale
-- `--render-preview=<WxH>,<timeSec>,<out.png>` — render a headless PNG preview for `--scene=<id>` (plus scene-specific preview flags such as `--city=`, `--mood=`, `--palette=`, `--theme=`, `--bokeh=`, `--pitch=`, `--moon-x=`, `--ripple`, `--meteor`)
-- `--test-switch-all` — automated self-test switching through all compiled scenes twice inside a single shared D3D11 device
-- `--bench-all-gpu` — hardware `D3D11_QUERY_TIMESTAMP` GPU frametime benchmark (`1920×1080`, 15 warmup + 60 measured frames) across all 8 scenes
-- `--bench-scene=<id>` — hardware GPU frametime benchmark for a single scene (supports scene preview flags such as `--mood=` or `--city=`)
-- `--log` — write startup, benchmark, & scene-switch timings to `live_wallpaper_suite.log`
+The tray UI, settings storage, desktop input hook, and engine are all data-driven, so adding a new scene takes 4 self-contained steps:
 
-## Adding a New Wallpaper (DRY Plugin Pattern)
-
-`TrayFlyout`, `SettingsStore`, `DesktopInputHook`, `SuiteEngine`, and `main.cpp` are 100% data-driven. Adding a new scene takes 4 self-contained steps:
-
-1. **Reserve IDs:** Add a `SceneId` entry in `src/core/wallpaper_scene.h` and a 100-ID block in `src/resource.h` + guarded `#include` in `src/app.rc` + factory declaration in `src/scenes/scene_registry.h/.cpp` + ID in `CMakeLists.txt`'s `SUITE_SCENE_IDS`.
-2. **Place HLSL shaders** in `shaders/<id>/` (compilable with `fxc.exe /O3 /Ges`).
-3. **Create plugin files** in `src/scenes/<id>/`:
-   - `resources.h` & `resources.rc` (plain integer literal IDs in your reserved block)
-   - `scene.cmake` (append sources to `SUITE_SCENE_SOURCES`, call `suite_add_cso(...)`, define `SUITE_HAS_<UPPER_ID>`, append `.hlsl`/`.rc` to `SUITE_RC_DEPENDS`)
-   - `<name>_scene.cpp` implementing `suite::IWallpaperScene` (`Descriptor()` declares sliders/pills/toggles/hidden keys; `Init`/`Resize`/`UpdateAndRender`/`Shutdown`; optional `StepSimulation`, `HitTestSwallowDrag`, `OnDesktopInput`, and `suite::WasapiAudioEngine`).
-4. **Build:** Run `build.bat Release` — CMake automatically precompiles all `.cso` shaders, embeds RCDATA, wires the scene into the 2-row tray switcher, and persists its controls to `settings.ini`.
+1. **Register the scene:** Add an entry to `SceneId` in `src/core/wallpaper_scene.h`, reserve a 100-ID block in `src/resource.h`, include its `.rc` in `src/app.rc`, register its factory in `src/scenes/scene_registry.h/.cpp`, and add its ID to `SUITE_SCENE_IDS` in `CMakeLists.txt`.
+2. **Add HLSL shaders** under `shaders/<id>/`.
+3. **Implement the scene** under `src/scenes/<id>/` (`resources.h`, `resources.rc`, `scene.cmake`, and `<name>_scene.cpp` implementing `suite::IWallpaperScene`).
+4. **Build:** Run `build.bat Release` — CMake automatically precompiles and embeds the shaders, adds the scene to the tray switcher, and persists its controls to `settings.ini`.
 
 ## License
 
