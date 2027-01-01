@@ -334,6 +334,8 @@ public:
                 params.Set("CamPitch", std::clamp(static_cast<float>(_wtof(arg.substr(8).c_str())), MIN_PITCH, MAX_PITCH));
             } else if (arg.rfind(L"--zoom=", 0) == 0) {
                 params.Set("CamZoom", std::clamp(static_cast<float>(_wtof(arg.substr(7).c_str())), MIN_ZOOM, MAX_ZOOM));
+            } else if (arg == L"--interactive") {
+                m_forceInteractive = true;
             }
         }
         ApplyParams(params, true);
@@ -577,7 +579,7 @@ private:
             m_context->RSSetViewports(1, &vpScene);
             m_context->VSSetShader(m_vsBlackHole.Get(), nullptr, 0);
 
-            const bool cameraMoving =
+            const bool cameraMoving = m_forceInteractive ||
                 (std::fabs(WrapAngle(m_targetYaw - m_curYaw)) > 1e-4f) ||
                 (std::fabs(m_targetPitch - m_curPitch)        > 1e-4f) ||
                 (std::fabs(m_targetZoom  - m_curZoom)         > 1e-4f);
@@ -761,6 +763,7 @@ private:
     float    m_geoCachedPitch       = 0.0f;
     float    m_geoCachedZoom        = 0.0f;
     float    m_geoCachedTaskbar     = 0.0f;
+    bool     m_forceInteractive     = false;
 
     ComPtr<ID3D11Texture2D>          m_bloomTexA, m_bloomTexB;
     ComPtr<ID3D11RenderTargetView>   m_bloomRtvA, m_bloomRtvB;

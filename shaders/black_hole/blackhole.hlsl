@@ -225,328 +225,11 @@ float DiskBoundHalfHeight(float r) {
     return 0.14 + 0.095 * max(0.0, r - 2.6);
 }
 
-void EvaluateDiskPoint(float3 p, float3 rayDirLocal, float diskTime, int themeId, float glowScale,
-                       out float3 outEmission, out float outOpticalDensity) {
-    float r = length(p.xz);
-    const float R_IN  = 2.38;
-    const float R_OUT = 14.8;
-
-    if (r < R_IN || r > R_OUT) {
-        outEmission = 0.0;
-        outOpticalDensity = 0.0;
-        return;
-    }
-
-    float Hbound = DiskBoundHalfHeight(r);
-    if (abs(p.y) > Hbound) {
-        outEmission = 0.0;
-        outOpticalDensity = 0.0;
-        return;
-    }
-
-    float logR = log(max(r, 1.1));
-    float phi  = atan2(p.z, p.x);
-
-    // Cyclic dual-phase Keplerian shear (zero infinite windup over hours!)
-    float omega = 1.90 / pow(max(r, 1.6), 1.38);
-    const float CYCLE = 18.0;
-    float p0 = frac(diskTime / CYCLE);
-    float p1 = frac(diskTime / CYCLE + 0.5);
-    float w0 = 1.0 - abs(2.0 * p0 - 1.0);
-    float w1 = 1.0 - abs(2.0 * p1 - 1.0);
-    float baseRot = diskTime * 0.055;
-
-    // Seamless periodic spiral coordinates -> (cos, sin) guarantees ZERO atan2 seam!
-    float a0 = phi - omega * (p0 * CYCLE) - baseRot + 4.4 * logR;
-    float a1 = phi - omega * (p1 * CYCLE) - baseRot + 4.4 * logR;
-    float2 sc0 = float2(cos(a0), sin(a0));
-    float2 sc1 = float2(cos(a1), sin(a1));
-
-    // Relativistic Doppler beaming & gravitational redshift
-    float3 velDir = float3(p.z, 0.0, -p.x) / max(r, 1e-4);
-    float beta = clamp(sqrt(0.56 / max(r - 0.80, 0.35)), 0.05, 0.54);
-    float betaLos = dot(velDir * beta, -rayDirLocal);
-    float gamma = rsqrt(max(0.05, 1.0 - beta * beta));
-    float doppler = 1.0 / (gamma * max(0.28, 1.0 - betaLos));
-    float gravRed = sqrt(max(0.24, 1.0 - 1.0 / max(r, 1.05)));
-    float gShift = clamp(doppler * gravRed, 0.38, 2.15);
-    float beaming = pow(gShift, 2.05);
-    // Subtle multi-tone redshift shift (stronger on receding side & cooler outer arcs)
-    float redshiftMix = saturate((1.05 - gShift) * 1.45) * smoothstep(3.2, 8.5, r);
-
-    // ---------------------------------------------------------------------
-    // COMPONENT A: Blinding Inner Plasma Halo & Razor-Fine Sheared Striations
-    // ---------------------------------------------------------------------
-    float Hplasma = 0.055 + 0.024 * max(0.0, r - 2.4);
-    float yPlasma = p.y / max(Hplasma, 0.01);
-    float vertPlasma = exp(-yPlasma * yPlasma * 3.6);
-
-    float3 emPlasma = 0.0;
-    float  odPlasma = 0.0;
-
-    // Large-scale feathery outer edge modulation (skip for inner blazing core r <= 4.2!)
-    float outerTurb = 0.5;
-    if (r > 4.2) {
-        float aOuter0 = phi * 2.0 - omega * (p0 * CYCLE) * 0.7 - baseRot * 1.2 + 2.2 * logR;
-        float aOuter1 = phi * 2.0 - omega * (p1 * CYCLE) * 0.7 - baseRot * 1.2 + 2.2 * logR;
-        outerTurb = fbm3D_2(float3(cos(aOuter0) * 1.8, sin(aOuter0) * 1.8, logR * 3.2)) * w0
-                  + fbm3D_2(float3(cos(aOuter1) * 1.8, sin(aOuter1) * 1.8, logR * 3.2)) * w1;
-    }
-    float rOuterLocal = 10.6 + 4.0 * outerTurb;
-
-    if (vertPlasma > 0.005 && r < rOuterLocal) {
-        // Fine sheared concentric gas threads (high radial frequency, curled turbulence!)
-        float3 tCoord0 = float3(sc0 * 1.45, logR * 13.5 + yPlasma * 0.28);
-        float3 tCoord1 = float3(sc1 * 1.45, logR * 13.5 + yPlasma * 0.28);
-        float threads = fbm3D_3(tCoord0) * w0 + fbm3D_3(tCoord1) * w1;
-
-        // Ultra-fine razor-crisp concentric filaments sweeping over the lensed arches!
-        // Strictly C-infinity 2*PI-periodic in phi (integer +/-1 harmonic) & dual-phase blended -> ZERO radial seam!
-        float f1_0 = 0.5 + 0.5 * sin(logR * 46.0 + threads * 7.2 - a0);
-        float f1_1 = 0.5 + 0.5 * sin(logR * 46.0 + threads * 7.2 - a1);
-        float f2_0 = 0.5 + 0.5 * sin(logR * 92.0 + threads * 12.0 + a0);
-        float f2_1 = 0.5 + 0.5 * sin(logR * 92.0 + threads * 12.0 + a1);
-        float stria0 = pow(f1_0, 1.85) * 0.62 + pow(f2_0, 2.2) * 0.38;
-        float stria1 = pow(f1_1, 1.85) * 0.62 + pow(f2_1, 2.2) * 0.38;
-        float striations = stria0 * w0 + stria1 * w1;
-
-        // Secondary high-winding wispy tendrils
-        float aW0 = phi * 3.0 - omega * (p0 * CYCLE) * 1.4 - baseRot * 2.0 + 7.2 * logR;
-        float aW1 = phi * 3.0 - omega * (p1 * CYCLE) * 1.4 - baseRot * 2.0 + 7.2 * logR;
-        float wisps = fbm3D_2(float3(cos(aW0) * 2.4, sin(aW0) * 2.4, logR * 19.0 + threads * 2.8)) * w0
-                    + fbm3D_2(float3(cos(aW1) * 2.4, sin(aW1) * 2.4, logR * 19.0 + threads * 2.8)) * w1;
-
-        float filament = smoothstep(0.18, 0.84, threads * 0.45 + wisps * 0.32 + striations * 0.35);
-        float sharpStreak = pow(saturate(striations * (0.45 + 0.85 * wisps)), 1.65);
-
-        // Smooth inner plunge ramp -> blinding incandescent core ring -> feathery outer decay
-        float innerRamp = smoothstep(R_IN, R_IN + 0.68, r);
-        float outerRamp = pow(saturate(1.0 - smoothstep(4.6, rOuterLocal, r)), 1.45);
-        float radEnv = innerRamp * outerRamp;
-
-        // Blinding inner incandescent halo hugging right outside the shadow moat!
-        float blazingCore = exp(-pow((r - 3.30) / 0.82, 2.0)) * innerRamp * (0.95 + 0.45 * threads);
-
-        float radTemp = pow(saturate(1.0 - (r - R_IN) / (12.5 - R_IN)), 0.95);
-        float obsTemp = (0.10 + 0.82 * radTemp + 0.58 * blazingCore + 0.30 * sharpStreak) * pow(gShift, 0.68);
-        float3 col = DiskThemeColor(obsTemp, redshiftMix, themeId);
-
-        float plasmaLum = (0.16 + 1.15 * filament + 1.65 * sharpStreak + 2.75 * blazingCore)
-                        * radEnv * vertPlasma * beaming * glowScale;
-        float plasmaDens = (0.28 + 1.10 * filament + 1.40 * blazingCore) * radEnv * vertPlasma;
-
-        emPlasma = col * plasmaLum * 4.8;
-        odPlasma = plasmaDens * 4.2;
-    }
-
-    // ---------------------------------------------------------------------
-    // COMPONENT B: Thick Billowing 3D Turbulent Foreground Dust/Cloud Torus
-    // Silhouettes dramatically in front of the blinding inner core while
-    // catching luminous back-scattered core light along its wispy cloud rims!
-    // ---------------------------------------------------------------------
-    float3 emDust = 0.0;
-    float  odDust = 0.0;
-
-    if (r > 3.85 && r < rOuterLocal + 0.8) {
-        float Hdust = 0.14 + 0.092 * (r - 3.85);
-        float yDust = p.y / max(Hdust, 0.01);
-        float y2 = yDust * yDust;
-        if (y2 < 1.35) {
-            // Vertical billowing cloud envelope (dense near equator, jagged turbulent edges)
-            float dustRadIn  = smoothstep(3.85, 5.65, r);
-            float dustRadOut = pow(saturate(1.0 - smoothstep(7.2, rOuterLocal + 0.8, r)), 1.35);
-            float dustRadEnv = dustRadIn * dustRadOut;
-
-            // Domain-warped 3D turbulent cosmic dust clouds!
-            float aD0 = phi * 2.0 - omega * (p0 * CYCLE) * 0.92 - baseRot * 1.1 + 3.6 * logR;
-            float aD1 = phi * 2.0 - omega * (p1 * CYCLE) * 0.92 - baseRot * 1.1 + 3.6 * logR;
-            float3 dP0 = float3(cos(aD0) * 2.35, sin(aD0) * 2.35, logR * 8.2);
-            float3 dP1 = float3(cos(aD1) * 2.35, sin(aD1) * 2.35, logR * 8.2);
-
-            // 3D curl-like coordinate warp for billowing rocky/smoky cloud structure
-            float warp0 = fbm3D_2(dP0 * 0.85 + float3(0.0, yDust * 1.6, 4.1));
-            float warp1 = fbm3D_2(dP1 * 0.85 + float3(0.0, yDust * 1.6, 4.1));
-            float c0 = fbm3D_3(dP0 * 1.65 + float3(warp0 * 1.7, yDust * 2.35 - warp0 * 1.1, warp0 * 1.3));
-            float c1 = fbm3D_3(dP1 * 1.65 + float3(warp1 * 1.7, yDust * 2.35 - warp1 * 1.1, warp1 * 1.3));
-            float cloudNoise = c0 * w0 + c1 * w1;
-
-            // Vertical falloff eroded by 3D cloud turbulence so cloud tops/bottoms are ragged & feathery!
-            float vertCloud = saturate(1.0 - y2 * (0.72 + 0.58 * (1.0 - cloudNoise)));
-            float dustShape = smoothstep(0.30, 0.78, cloudNoise) * vertCloud * dustRadEnv;
-
-            // Dense dark dusty core vs wispy illuminated outer cloud tendrils
-            float darkCore = pow(dustShape, 1.35);
-            float wispyRim = saturate(dustShape * (1.0 - darkCore * 0.72)) * (0.35 + 1.10 * saturate(abs(yDust) * 1.2));
-
-            // Core back-lighting: intense inner plasma ring illuminates the inner edge & cloud rims
-            float coreLightFalloff = exp(-(r - 3.85) * 0.24) * (0.65 + 0.55 * beaming);
-            float3 dustCol = DustCloudAlbedo(redshiftMix, themeId);
-            float3 rimCol  = DustRimScatterColor(themeId);
-
-            // Keep thick dust cores genuinely dark so they carve dramatic silhouettes across the bright inner ring!
-            float dustSelfGlow = (0.09 * darkCore + 0.82 * wispyRim) * coreLightFalloff * glowScale;
-            emDust = (dustCol * (0.45 + 1.25 * darkCore) + rimCol * wispyRim * 1.15) * dustSelfGlow * 2.8;
-            odDust = (darkCore * 7.8 + wispyRim * 1.8) * (0.85 + 0.35 * outerTurb);
-        }
-    }
-
-    outEmission = emPlasma + emDust;
-    outOpticalDensity = odPlasma + odDust;
-}
-
 // =========================================================================
-// 1. Fast Interactive Geodesic Pixel Shader (used ONLY while dragging/zooming)
-// =========================================================================
-float4 PSMain(VSOut inp) : SV_TARGET {
-    float4 pNear = mul(g_invVp, float4(inp.ndc, 0.0, 1.0));
-    float4 pFar  = mul(g_invVp, float4(inp.ndc, 1.0, 1.0));
-    float3 ro = g_eyePosTime.xyz;
-    float3 rd = normalize(pFar.xyz / pFar.w - pNear.xyz / pNear.w);
-
-    float realTime  = g_eyePosTime.w;
-    float diskTime  = g_simParams.x;
-    int   themeId   = (int)round(g_simParams.y);
-    float starDens  = g_resParams.z;
-    float glowScale = lerp(0.50, 1.62, g_resParams.w);
-
-    float3 pos = ro;
-    float3 vel = rd;
-    float3 hVec = cross(pos, vel);
-    float  h2   = dot(hVec, hVec);
-    float  bImpact = sqrt(h2);
-
-    const float R_BOUND = 32.0;
-    float rStart2 = dot(pos, pos);
-    float rStart  = sqrt(rStart2);
-    float bProj   = dot(pos, vel);
-    if (rStart2 > R_BOUND * R_BOUND && bImpact > R_BOUND) {
-        float3 finalDir = vel;
-        float deflection = 0.0;
-        float cosFrac = clamp(1.0 - bProj / max(rStart, 1e-4), 0.0, 2.0);
-        if (cosFrac > 0.001) {
-            float3 bPerp = pos - bProj * vel;
-            float alpha = (1.0 / bImpact) * cosFrac + (1.4726215 / max(h2, 1.0)) * cosFrac;
-            finalDir = normalize(vel * cos(alpha) - (bPerp / bImpact) * sin(alpha));
-            deflection = alpha;
-        }
-        return float4(max(SampleDeepSpace(finalDir, deflection, starDens, themeId, realTime), 0.0), 1.0);
-    }
-
-    if (rStart2 > (R_BOUND + 1.0) * (R_BOUND + 1.0) && bProj < 0.0) {
-        float disc = bProj * bProj - (rStart2 - R_BOUND * R_BOUND);
-        if (disc > 0.0) {
-            float tEntry = -bProj - sqrt(disc);
-            if (tEntry > 0.0) pos += vel * tEntry;
-        }
-    }
-
-    float r2 = dot(pos, pos);
-    float r  = sqrt(r2);
-    float3 acc = (-1.5 * h2 / (r2 * r2 * r)) * pos;
-    float escapeR = max(36.0, r + 4.0);
-
-    float3 accumColor = 0.0;
-    float  transmittance = 1.0;
-    float  frontTrans = 1.0;
-    bool   captured = false;
-    float  accumAngle = 0.0;
-    float  jitter = 0.5 + ignDither(inp.pos.xy);
-
-    [loop]
-    for (int i = 0; i < 112; ++i) {
-        float nearDisk = smoothstep(3.2, 0.45, abs(pos.y)) * step(r, 15.8);
-        float ds;
-        if (r < 3.2) {
-            ds = clamp(0.055 * r, 0.035, 0.14);
-        } else if (r < 16.0) {
-            ds = lerp(clamp(0.16 * r, 0.20, 1.60), clamp(0.075 * r, 0.11, 0.46), nearDisk);
-        } else {
-            ds = clamp(0.28 * r, 1.2, 7.0);
-        }
-        if (i == 0) ds *= (0.75 + 0.5 * jitter);
-
-        float vLen = length(vel);
-        float dt = ds / max(vLen, 1.0);
-        float3 nextPos = pos + vel * dt + 0.5 * acc * (dt * dt);
-        float nextR2 = dot(nextPos, nextPos);
-        float nextR  = sqrt(nextR2);
-        accumAngle += length(cross(pos, nextPos)) / max(r * nextR, 1e-4);
-
-        float midR = 0.5 * (r + nextR);
-        if (midR > 2.25 && midR < 15.2) {
-            float H = DiskBoundHalfHeight(midR);
-            float y0 = pos.y, y1 = nextPos.y, dy = y1 - y0;
-            float tMin = 0.0, tMax = 0.0;
-            if (abs(dy) > 1e-5) {
-                float tA = (-H - y0) / dy;
-                float tB = ( H - y0) / dy;
-                tMin = max(0.0, min(tA, tB));
-                tMax = min(1.0, max(tA, tB));
-            } else if (abs(y0) <= H) {
-                tMin = 0.0; tMax = 1.0;
-            }
-            if (tMax > tMin) {
-                float3 segVec = nextPos - pos;
-                float segLen = length(segVec) * (tMax - tMin);
-                float3 rayDirLocal = segVec / max(length(segVec), 1e-5);
-                bool isForeground = (dot(pos, vel) < 0.0);
-                float tq = lerp(tMin, tMax, jitter);
-                float3 emQ; float odQ;
-                EvaluateDiskPoint(pos + segVec * tq, rayDirLocal, diskTime, themeId, glowScale, emQ, odQ);
-                if (odQ > 1e-4) {
-                    float alphaQ = 1.0 - exp(-odQ * segLen);
-                    accumColor += transmittance * emQ * (alphaQ / max(odQ, 1e-4));
-                    transmittance *= (1.0 - alphaQ);
-                    if (isForeground) frontTrans *= (1.0 - alphaQ);
-                }
-            }
-        }
-
-        if (nextR <= 1.03) { captured = true; break; }
-
-        float3 nextAcc = (-1.5 * h2 / (nextR2 * nextR2 * nextR)) * nextPos;
-        vel = vel + 0.5 * (acc + nextAcc) * dt;
-        pos = nextPos; acc = nextAcc; r = nextR; r2 = nextR2;
-        if (transmittance < 0.01) break;
-        if (r > escapeR && dot(pos, vel) > 0.0) break;
-    }
-
-    if (frontTrans > 0.08 && transmittance > 0.04) {
-        const float B_CRIT = 2.5980762;
-        float distFromCrit = abs(bImpact - B_CRIT);
-        float ringHair = exp(-pow(distFromCrit / 0.017, 2.0)) * smoothstep(B_CRIT - 0.020, B_CRIT + 0.008, bImpact);
-        float ringGlow = exp(-pow((bImpact - B_CRIT - 0.03) / 0.085, 2.0)) * smoothstep(B_CRIT - 0.010, B_CRIT + 0.030, bImpact);
-        float sideSign = clamp(-hVec.y / max(bImpact, 1e-4), -1.0, 1.0);
-        float doppRing = lerp(0.58, 1.52, 0.5 + 0.5 * sideSign);
-        float3 ringCol = PhotonRingTint(themeId) * doppRing * glowScale;
-        float existingLuma = dot(accumColor, float3(0.2126, 0.7152, 0.0722));
-        float cuspSuppress = 1.0 / (1.0 + existingLuma * 0.65);
-        float occMask = pow(min(frontTrans, transmittance), 2.5);
-        float photonEnergy = (ringHair * 1.95 + ringGlow * 0.16) * smoothstep(2.5, 4.4, accumAngle) * cuspSuppress;
-        accumColor += occMask * ringCol * photonEnergy;
-    }
-
-    if (!captured && transmittance > 0.005) {
-        float3 finalDir = normalize(vel);
-        float trueBend = max(acos(clamp(dot(rd, finalDir), -1.0, 1.0)), max(0.0, accumAngle - PI));
-        accumColor += transmittance * SampleDeepSpace(finalDir, trueBend, starDens, themeId, realTime);
-    }
-
-    return float4(max(accumColor, 0.0), 1.0);
-}
-
-// =========================================================================
-// 2. Static Geodesic Ray-Map Baker (5-MRT RGBA16F, runs ONCE when settled!)
-//    RT0 (base):  rgb = Einstein-lensed deep space,
-//                 a   = 0.0 (pure sky/shadow early-out),
-//                       > 0.0 (photon ring only, no disk crossings),
-//                       < 0.0 (has disk crossing(s); photonBase = -a - 0.001)
-//    RT1/RT2:     Primary exact Verlet equatorial crossing (or min-|y| dust graze)
-//                 c0Pos = (P0.xyz, (effPlasmaLen0 + 1e-4) * (fg0 ? -1 : +1))
-//                 c0Dir = (unitDir0.xyz, gShift0 * (hasCross1 ? -1 : +1))
-//    RT3/RT4:     Secondary exact lensed equatorial crossing (if any)
-//                 c1Pos = (P1.xyz, (effPlasmaLen1 + 1e-4) * (fg1 ? -1 : +1))
-//                 c1Dir = (unitDir1.xyz, gShift1)
+// Shared Exact Schwarzschild Null-Geodesic Tracer (Velocity Verlet)
+//   Finds up to 2 exact y = 0 equatorial crossings (plus smooth min-|y|
+//   outer dust-rim grazing fallback), exact static photon-ring energy,
+//   and Einstein-lensed deep space. Zero step jitter -> ZERO moire!
 // =========================================================================
 float ComputeStaticGShift(float3 p, float3 rayDirLocal) {
     float r = length(p.xz);
@@ -559,27 +242,16 @@ float ComputeStaticGShift(float3 p, float3 rayDirLocal) {
     return clamp(doppler * gravRed, 0.38, 2.15);
 }
 
-struct GeoBakeOut {
-    float4 base  : SV_Target0;
-    float4 c0Pos : SV_Target1;
-    float4 c0Dir : SV_Target2;
-    float4 c1Pos : SV_Target3;
-    float4 c1Dir : SV_Target4;
-};
-
-GeoBakeOut PSBakeGeodesic(VSOut inp) {
-    GeoBakeOut o;
-    o.base  = 0.0;
-    o.c0Pos = 0.0; o.c0Dir = 0.0;
-    o.c1Pos = 0.0; o.c1Dir = 0.0;
-
-    float4 pNear = mul(g_invVp, float4(inp.ndc, 0.0, 1.0));
-    float4 pFar  = mul(g_invVp, float4(inp.ndc, 1.0, 1.0));
-    float3 ro = g_eyePosTime.xyz;
-    float3 rd = normalize(pFar.xyz / pFar.w - pNear.xyz / pNear.w);
-
-    int   themeId  = (int)round(g_simParams.y);
-    float starDens = g_resParams.z;
+void TraceGeodesic(float3 ro, float3 rd, int maxSteps, float stepScale,
+                   int themeId, float starDens,
+                   out float3 outSky, out float outPhotonBase, out int outCCount,
+                   out float4 outC0Pos, out float4 outC0Dir,
+                   out float4 outC1Pos, out float4 outC1Dir) {
+    outSky = 0.0;
+    outPhotonBase = 0.0;
+    outCCount = 0;
+    outC0Pos = 0.0; outC0Dir = 0.0;
+    outC1Pos = 0.0; outC1Dir = 0.0;
 
     float3 pos  = ro;
     float3 vel  = rd;
@@ -587,7 +259,7 @@ GeoBakeOut PSBakeGeodesic(VSOut inp) {
     float  h2   = dot(hVec, hVec);
     float  bImpact = sqrt(h2);
 
-    // Outer weak-field fast path: 0 geodesic steps, 0 disk crossings -> a = 0.0 early-out!
+    // Outer weak-field fast path: 0 geodesic steps, 0 disk crossings!
     const float R_BOUND = 32.0;
     float rStart2 = dot(pos, pos);
     float rStart  = sqrt(rStart2);
@@ -602,8 +274,8 @@ GeoBakeOut PSBakeGeodesic(VSOut inp) {
             finalDir = normalize(vel * cos(alpha) - (bPerp / bImpact) * sin(alpha));
             deflection = alpha;
         }
-        o.base = float4(max(SampleDeepSpace(finalDir, deflection, starDens, themeId, 0.0), 0.0), 0.0);
-        return o;
+        outSky = max(SampleDeepSpace(finalDir, deflection, starDens, themeId, 0.0), 0.0);
+        return;
     }
 
     if (rStart2 > (R_BOUND + 1.0) * (R_BOUND + 1.0) && bProj < 0.0) {
@@ -637,15 +309,15 @@ GeoBakeOut PSBakeGeodesic(VSOut inp) {
     bool   bestFg     = false;
 
     [loop]
-    for (int i = 0; i < 208; ++i) {
+    for (int i = 0; i < maxSteps; ++i) {
         float nearDisk = smoothstep(3.2, 0.45, abs(pos.y)) * step(r, 15.8);
         float ds;
         if (r < 3.2) {
-            ds = clamp(0.030 * r, 0.020, 0.090);
+            ds = clamp(0.030 * r, 0.020, 0.090) * stepScale;
         } else if (r < 16.0) {
-            ds = lerp(clamp(0.105 * r, 0.12, 1.25), clamp(0.036 * r, 0.052, 0.24), nearDisk);
+            ds = lerp(clamp(0.105 * r, 0.12, 1.25), clamp(0.036 * r, 0.052, 0.24), nearDisk) * stepScale;
         } else {
-            ds = clamp(0.20 * r, 0.9, 6.0);
+            ds = clamp(0.20 * r, 0.9, 6.0) * stepScale;
         }
 
         float vLen = length(vel);
@@ -735,7 +407,6 @@ GeoBakeOut PSBakeGeodesic(VSOut inp) {
     }
 
     // Exact static photon-ring energy factor (doppRing * (ringHair + ringGlow) * wrapFade)
-    float photonBase = 0.0;
     {
         const float B_CRIT = 2.5980762;
         float distFromCrit = abs(bImpact - B_CRIT);
@@ -744,27 +415,54 @@ GeoBakeOut PSBakeGeodesic(VSOut inp) {
         float sideSign = clamp(-hVec.y / max(bImpact, 1e-4), -1.0, 1.0);
         float doppRing = lerp(0.58, 1.52, 0.5 + 0.5 * sideSign);
         float pVal = (ringHair * 1.95 + ringGlow * 0.16) * smoothstep(2.5, 4.4, accumAngle) * doppRing;
-        if (pVal > 1e-4) photonBase = pVal;
+        if (pVal > 1e-4) outPhotonBase = pVal;
     }
 
-    float3 sky = 0.0;
     if (!captured) {
         float3 finalDir = normalize(vel);
         float trueBend = max(acos(clamp(dot(rd, finalDir), -1.0, 1.0)), max(0.0, accumAngle - PI));
-        sky = max(SampleDeepSpace(finalDir, trueBend, starDens, themeId, 0.0), 0.0);
+        outSky = max(SampleDeepSpace(finalDir, trueBend, starDens, themeId, 0.0), 0.0);
     }
 
-    if (cCount == 0) {
-        o.base = float4(sky, photonBase);
-    } else {
-        o.base  = float4(sky, -(photonBase + 0.001));
-        o.c0Pos = float4(cPos[0], cLen[0]);
-        o.c0Dir = float4(cDir[0], (cCount > 1) ? -cGsh[0] : cGsh[0]);
+    outCCount = cCount;
+    if (cCount > 0) {
+        outC0Pos = float4(cPos[0], cLen[0]);
+        outC0Dir = float4(cDir[0], (cCount > 1) ? -cGsh[0] : cGsh[0]);
         if (cCount > 1) {
-            o.c1Pos = float4(cPos[1], cLen[1]);
-            o.c1Dir = float4(cDir[1], cGsh[1]);
+            outC1Pos = float4(cPos[1], cLen[1]);
+            outC1Dir = float4(cDir[1], cGsh[1]);
         }
     }
+}
+
+// =========================================================================
+// 1. Static Geodesic Ray-Map Baker (5-MRT RGBA16F, runs ONCE when settled!)
+// =========================================================================
+struct GeoBakeOut {
+    float4 base  : SV_Target0;
+    float4 c0Pos : SV_Target1;
+    float4 c0Dir : SV_Target2;
+    float4 c1Pos : SV_Target3;
+    float4 c1Dir : SV_Target4;
+};
+
+GeoBakeOut PSBakeGeodesic(VSOut inp) {
+    GeoBakeOut o;
+    float4 pNear = mul(g_invVp, float4(inp.ndc, 0.0, 1.0));
+    float4 pFar  = mul(g_invVp, float4(inp.ndc, 1.0, 1.0));
+    float3 ro = g_eyePosTime.xyz;
+    float3 rd = normalize(pFar.xyz / pFar.w - pNear.xyz / pNear.w);
+
+    int   themeId  = (int)round(g_simParams.y);
+    float starDens = g_resParams.z;
+
+    float3 sky;
+    float  photonBase;
+    int    cCount;
+    TraceGeodesic(ro, rd, 208, 1.0, themeId, starDens,
+                  sky, photonBase, cCount, o.c0Pos, o.c0Dir, o.c1Pos, o.c1Dir);
+
+    o.base = float4(sky, (cCount == 0) ? photonBase : -(photonBase + 0.001));
     return o;
 }
 
@@ -1034,6 +732,65 @@ float4 PSDynamic(VSOut inp) : SV_TARGET {
 
     if (transmittance > 0.005) {
         accumColor += transmittance * base0.rgb;
+    }
+
+    return float4(max(accumColor, 0.0), 1.0);
+}
+
+// =========================================================================
+// 4. Interactive Drag/Zoom Pixel Shader (PSMain)
+//    Uses the EXACT SAME jitter-free Verlet equatorial crossing + analytical
+//    plasma & Gauss-Legendre dust integrator as the settled 5-MRT cache!
+//    -> ZERO moire, ZERO step-slicing bands, ZERO release pop!
+// =========================================================================
+float4 PSMain(VSOut inp) : SV_TARGET {
+    float4 pNear = mul(g_invVp, float4(inp.ndc, 0.0, 1.0));
+    float4 pFar  = mul(g_invVp, float4(inp.ndc, 1.0, 1.0));
+    float3 ro = g_eyePosTime.xyz;
+    float3 rd = normalize(pFar.xyz / pFar.w - pNear.xyz / pNear.w);
+
+    float diskTime  = g_simParams.x;
+    int   themeId   = (int)round(g_simParams.y);
+    float starDens  = g_resParams.z;
+    float glowScale = lerp(0.50, 1.62, g_resParams.w);
+
+    float3 sky;
+    float  photonBase;
+    int    cCount;
+    float4 c0Pos, c0Dir, c1Pos, c1Dir;
+    TraceGeodesic(ro, rd, 176, 1.10, themeId, starDens,
+                  sky, photonBase, cCount, c0Pos, c0Dir, c1Pos, c1Dir);
+
+    if (cCount == 0) {
+        float3 col = sky;
+        if (photonBase > 1e-4) {
+            col += PhotonRingTint(themeId) * glowScale * photonBase;
+        }
+        return float4(max(col, 0.0), 1.0);
+    }
+
+    float3 accumColor = 0.0;
+    float  transmittance = 1.0;
+    float  frontTrans = 1.0;
+
+    [loop]
+    for (int cIdx = 0; cIdx < 2; ++cIdx) {
+        float4 cP = (cIdx == 0) ? c0Pos : c1Pos;
+        float4 cD = (cIdx == 0) ? c0Dir : c1Dir;
+        IntegrateCrossing(cP, cD, diskTime, themeId, glowScale, accumColor, transmittance, frontTrans);
+        if (cIdx == 0 && (cCount < 2 || transmittance <= 0.008)) break;
+    }
+
+    if (photonBase > 1e-4 && frontTrans > 0.08 && transmittance > 0.04) {
+        float3 ringCol = PhotonRingTint(themeId) * glowScale;
+        float existingLuma = dot(accumColor, float3(0.2126, 0.7152, 0.0722));
+        float cuspSuppress = 1.0 / (1.0 + existingLuma * 0.65);
+        float occMask = pow(min(frontTrans, transmittance), 2.5);
+        accumColor += occMask * ringCol * photonBase * cuspSuppress;
+    }
+
+    if (transmittance > 0.005) {
+        accumColor += transmittance * sky;
     }
 
     return float4(max(accumColor, 0.0), 1.0);
