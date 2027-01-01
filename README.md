@@ -2,12 +2,14 @@
 
 A lightweight, interactive live wallpaper collection for **Windows 10/11** — featuring **8 scenes** you can switch between in a single click from a clean Windows 11 system tray menu.
 
+![Live Wallpaper Suite — All 8 Interactive Scenes](docs/showcase.jpg)
+
+> **Quick Start:** Download `LiveWallpaperSuite.exe` from the [latest release](https://github.com/Hayden2018/live-wallpaper-suite/releases/latest) and run it directly — or **[watch the 45-second 1080p60 demo on YouTube](https://youtu.be/ftFJXwzqnf0)**. Right-click or left-click the system tray icon to switch scenes and customize settings.
+
 - **Instant Switching & Pause:** Swap wallpapers effortlessly from the tray flyout, tweak per-scene moods, sliders, and ambient sound, or hit **Stop / Resume** anytime to return to your regular desktop wallpaper.
 - **Interactive Desktop:** Drag the moon, orbit the solar system or black hole, push floating lily pads, feed koi, trigger shooting stars, brighten the aurora, or launch fireworks — all without interfering with your desktop icons or selection box.
 - **Built for Efficiency:** Automatically pauses at 0% GPU and audio usage whenever your desktop is covered, locked, or the display turns off, and auto-ducks audio when other apps play sound. Every scene runs well under **`0.60 ms`** at 1080p on an RTX 4090 and stays smooth even on integrated graphics.
 - **Minimal Native Footprint:** Written from scratch in **C++20, Win32, and Direct3D 11** and packed into a **single ~4.2 MiB zero-dependency executable** — no installer, no background web engine, and no external assets required.
-
-> **Quick Start:** Download `LiveWallpaperSuite.exe` from the [latest release](https://github.com/Hayden2018/live-wallpaper-suite/releases/latest) and run it directly. Right-click or left-click the system tray icon to switch scenes and customize settings.
 
 ## Included Wallpapers
 
@@ -21,6 +23,10 @@ A lightweight, interactive live wallpaper collection for **Windows 10/11** — f
 | **Rainy Window** | Soft, dreamy city lights glowing through a misty night windowpane traced with falling raindrops. Pick from Tokyo Neon, Warm Amber, or Midnight Blue moods, adjust bokeh blur size, click the glass to add raindrops, and toggle stereo rain-on-glass audio. |
 | **Campfire** | A cozy crackling campfire along a quiet mountain lake, casting warm firelight over glistening shoreline pebbles beneath a Milky Way, moonlit sky, or faint aurora. Drag the moon horizontally in Moonlit mode, click the lake for ripples, click the sky for shooting stars, and toggle crackling fire ambience. |
 | **Fireworks** | Festive fireworks bursting across the night sky above three iconic city skylines — **Sydney**, **Hong Kong**, or **Paris** — resting cleanly above the taskbar. Tune launch intensity, click anywhere in the sky to set off an instant firework, and toggle stereo firework sound effects. |
+
+## Video Demo
+
+[![Watch Live Wallpaper Suite 1080p60 Showcase on YouTube](docs/video_preview.jpg)](https://youtu.be/ftFJXwzqnf0)
 
 ## 1080p Performance
 
