@@ -8,9 +8,11 @@ list(APPEND SUITE_SCENE_SOURCES
 
 list(APPEND SUITE_SCENE_DEFINES SUITE_HAS_BLACK_HOLE)
 
-suite_add_cso(SUITE_ALL_CSO_FILES black_hole blackhole.hlsl VSMain       vs_5_0 bh_vs_blackhole)
-suite_add_cso(SUITE_ALL_CSO_FILES black_hole blackhole.hlsl PSMain       ps_5_0 bh_ps_blackhole)
-suite_add_cso(SUITE_ALL_CSO_FILES black_hole post.hlsl      VSMain       vs_5_0 bh_vs_post)
+suite_add_cso(SUITE_ALL_CSO_FILES black_hole blackhole.hlsl VSMain         vs_5_0 bh_vs_blackhole)
+suite_add_cso(SUITE_ALL_CSO_FILES black_hole blackhole.hlsl PSMain         ps_5_0 bh_ps_blackhole)
+suite_add_cso(SUITE_ALL_CSO_FILES black_hole blackhole.hlsl PSBakeGeodesic ps_5_0 bh_ps_bake)
+suite_add_cso(SUITE_ALL_CSO_FILES black_hole blackhole.hlsl PSDynamic      ps_5_0 bh_ps_dynamic)
+suite_add_cso(SUITE_ALL_CSO_FILES black_hole post.hlsl      VSMain         vs_5_0 bh_vs_post)
 suite_add_cso(SUITE_ALL_CSO_FILES black_hole post.hlsl      PSBrightPass ps_5_0 bh_ps_brightpass)
 suite_add_cso(SUITE_ALL_CSO_FILES black_hole post.hlsl      PSDownsample ps_5_0 bh_ps_downsample)
 suite_add_cso(SUITE_ALL_CSO_FILES black_hole post.hlsl      PSBlur       ps_5_0 bh_ps_blur)

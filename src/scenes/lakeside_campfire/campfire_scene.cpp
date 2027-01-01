@@ -544,9 +544,11 @@ public:
         if (!CreateOffscreenTargets()) return false;
         if (!LoadShaders(false)) return false;
         if (!LoadMoonTexture()) return false;
+        if (!CreateFireNoise3DTexture()) return false;
         if (!GenerateShorePbrTextures()) return false;
         if (!BuildCampfireMeshes()) return false;
         InitParticles();
+        m_staticCacheValid = false;
         RefreshCachedGeometryState(m_width, m_height);
 
         m_audio.Start([this](float* buf, uint32_t frames, uint32_t sr) {
@@ -568,11 +570,13 @@ public:
         m_width = width;
         m_height = height;
         if (!CreateOffscreenTargets()) return false;
+        m_staticCacheValid = false;
         RefreshCachedGeometryState(m_width, m_height);
         return true;
     }
 
     bool ReloadShaders() override {
+        m_staticCacheValid = false;
         return LoadShaders(true);
     }
 
@@ -701,12 +705,13 @@ public:
 
     void Shutdown() override {
         m_audio.Shutdown();
+        m_noise3DSrv.Reset();          m_noise3DTex.Reset();
         m_shoreNormalAoSrv.Reset();    m_shoreNormalAoTex.Reset();
         m_shoreAlbedoRoughSrv.Reset(); m_shoreAlbedoRoughTex.Reset();
         m_moonSrv.Reset();             m_moonTex.Reset();
         m_flameBoxMesh.Reset();
         m_campfireGeoMesh.Reset();
-        m_samplerAnisoWrap.Reset();    m_samplerLinear.Reset();
+        m_samplerLinearWrap.Reset();   m_samplerAnisoWrap.Reset(); m_samplerLinear.Reset();
         m_bsAdditive.Reset();          m_bsPremul.Reset();        m_bsAlpha.Reset();
         m_dssNoDepth.Reset();          m_dssDepthDefault.Reset(); m_dssDepthAlwaysWrite.Reset();
         m_rsNoCull.Reset();            m_rsCullFront.Reset();     m_rsCullBack.Reset();
@@ -715,13 +720,21 @@ public:
         m_ilParticles.Reset();         m_ilFlames.Reset();        m_ilGeo.Reset();
         m_psComposite.Reset();         m_psBlur.Reset();          m_psBrightPass.Reset();
         m_psSmoke.Reset();             m_psSparks.Reset();
-        m_psFlames.Reset();            m_psGeo.Reset();           m_psBackdrop.Reset();
+        m_psFlamesComp.Reset();        m_psFlames.Reset();        m_psGeo.Reset();
+        m_psBakeRefl.Reset();          m_psBakeBackdrop.Reset();  m_psBackdrop.Reset();
         m_vsPost.Reset();              m_vsParticles.Reset();     m_vsFlames.Reset();
         m_vsGeo.Reset();               m_vsBackdrop.Reset();
+        m_flameHalfSrv.Reset();        m_flameHalfRtv.Reset();    m_flameHalfTex.Reset();
+        m_reflEnvSrv.Reset();          m_reflEnvRtv.Reset();      m_reflEnvTex.Reset();
+        m_staticDepthSrv.Reset();      m_staticDsv.Reset();       m_staticDepthTex.Reset();
+        m_cacheSrv2.Reset();           m_cacheRtv2.Reset();       m_cacheTex2.Reset();
+        m_cacheSrv1.Reset();           m_cacheRtv1.Reset();       m_cacheTex1.Reset();
+        m_cacheSrv0.Reset();           m_cacheRtv0.Reset();       m_cacheTex0.Reset();
         m_bloomSrvB.Reset();           m_bloomRtvB.Reset();       m_bloomTexB.Reset();
         m_bloomSrvA.Reset();           m_bloomRtvA.Reset();       m_bloomTexA.Reset();
         m_sceneDepthSrv.Reset();       m_sceneDsv.Reset();        m_sceneDepthTex.Reset();
         m_sceneHdrSrv.Reset();         m_sceneHdrRtv.Reset();     m_sceneHdrTex.Reset();
+        m_staticCacheValid = false;
         m_device = nullptr;
         m_context = nullptr;
     }
@@ -849,6 +862,14 @@ private:
         asd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
         asd.MaxLOD = D3D11_FLOAT32_MAX;
         if (FAILED(m_device->CreateSamplerState(&asd, &m_samplerAnisoWrap))) return false;
+
+        D3D11_SAMPLER_DESC wsd{};
+        wsd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        wsd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+        wsd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+        wsd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        wsd.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(m_device->CreateSamplerState(&wsd, &m_samplerLinearWrap))) return false;
         return true;
     }
 
@@ -857,6 +878,12 @@ private:
         m_sceneDepthSrv.Reset(); m_sceneDsv.Reset();      m_sceneDepthTex.Reset();
         m_bloomSrvA.Reset();     m_bloomRtvA.Reset();     m_bloomTexA.Reset();
         m_bloomSrvB.Reset();     m_bloomRtvB.Reset();     m_bloomTexB.Reset();
+        m_cacheSrv0.Reset();     m_cacheRtv0.Reset();     m_cacheTex0.Reset();
+        m_cacheSrv1.Reset();     m_cacheRtv1.Reset();     m_cacheTex1.Reset();
+        m_cacheSrv2.Reset();     m_cacheRtv2.Reset();     m_cacheTex2.Reset();
+        m_staticDepthSrv.Reset(); m_staticDsv.Reset();    m_staticDepthTex.Reset();
+        m_reflEnvSrv.Reset();    m_reflEnvRtv.Reset();    m_reflEnvTex.Reset();
+        m_flameHalfSrv.Reset();  m_flameHalfRtv.Reset();  m_flameHalfTex.Reset();
 
         m_sceneWidth  = std::max<uint32_t>(64, static_cast<uint32_t>(std::lround(m_width  * m_renderScale)));
         m_sceneHeight = std::max<uint32_t>(64, static_cast<uint32_t>(std::lround(m_height * m_renderScale)));
@@ -867,6 +894,16 @@ private:
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexA, m_bloomRtvA, m_bloomSrvA)) return false;
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexB, m_bloomRtvB, m_bloomSrvB)) return false;
         if (!CreateDepthTarget(m_device, m_sceneWidth, m_sceneHeight, m_sceneDepthTex, m_sceneDsv, m_sceneDepthSrv)) return false;
+
+        // 3-MRT + Depth static backdrop cache + panoramic reflection LUT + half-res flame volume
+        if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_cacheTex0, m_cacheRtv0, m_cacheSrv0)) return false;
+        if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_cacheTex1, m_cacheRtv1, m_cacheSrv1)) return false;
+        if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_cacheTex2, m_cacheRtv2, m_cacheSrv2)) return false;
+        if (!CreateDepthTarget(m_device, m_sceneWidth, m_sceneHeight, m_staticDepthTex, m_staticDsv, m_staticDepthSrv)) return false;
+        if (!CreateHdrTarget(m_device, 1024, 256, m_reflEnvTex, m_reflEnvRtv, m_reflEnvSrv)) return false;
+        if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_flameHalfTex, m_flameHalfRtv, m_flameHalfSrv)) return false;
+
+        m_staticCacheValid = false;
         return true;
     }
 
@@ -875,19 +912,22 @@ private:
         constexpr int kCommon = IDR_CAMPFIRE_HLSL_COMMON;
 
         ShaderBytes vsGeoBytes, vsFlmBytes, vsPartBytes;
-        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_BACKDROP,  p(L"backdrop.hlsl"),     IDR_CAMPFIRE_HLSL_BACKDROP,  kCommon, "backdrop.hlsl",     "VSBackdrop",    m_vsBackdrop)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BACKDROP,  p(L"backdrop.hlsl"),     IDR_CAMPFIRE_HLSL_BACKDROP,  kCommon, "backdrop.hlsl",     "PSBackdrop",    m_psBackdrop)) return false;
-        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_GEO,       p(L"campfire_geo.hlsl"), IDR_CAMPFIRE_HLSL_GEO,       kCommon, "campfire_geo.hlsl", "VSCampfireGeo", m_vsGeo, &vsGeoBytes)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_GEO,       p(L"campfire_geo.hlsl"), IDR_CAMPFIRE_HLSL_GEO,       kCommon, "campfire_geo.hlsl", "PSCampfireGeo", m_psGeo)) return false;
-        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_FLAMES,    p(L"flames.hlsl"),       IDR_CAMPFIRE_HLSL_FLAMES,    kCommon, "flames.hlsl",       "VSFlames",      m_vsFlames, &vsFlmBytes)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_FLAMES,    p(L"flames.hlsl"),       IDR_CAMPFIRE_HLSL_FLAMES,    kCommon, "flames.hlsl",       "PSFlames",      m_psFlames)) return false;
-        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_PARTICLES, p(L"particles.hlsl"),    IDR_CAMPFIRE_HLSL_PARTICLES, kCommon, "particles.hlsl",    "VSParticles",   m_vsParticles, &vsPartBytes)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_SPARKS,    p(L"particles.hlsl"),    IDR_CAMPFIRE_HLSL_PARTICLES, kCommon, "particles.hlsl",    "PSSparks",      m_psSparks)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_SMOKE,     p(L"particles.hlsl"),    IDR_CAMPFIRE_HLSL_PARTICLES, kCommon, "particles.hlsl",    "PSSmoke",       m_psSmoke)) return false;
-        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_POST,      p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "VSPost",        m_vsPost)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BRIGHTPASS,p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "PSBrightPass",  m_psBrightPass)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BLUR,      p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "PSBlur",        m_psBlur)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_COMPOSITE, p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "PSComposite",   m_psComposite)) return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_BACKDROP,     p(L"backdrop.hlsl"),     IDR_CAMPFIRE_HLSL_BACKDROP,  kCommon, "backdrop.hlsl",     "VSBackdrop",        m_vsBackdrop)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BACKDROP,     p(L"backdrop.hlsl"),     IDR_CAMPFIRE_HLSL_BACKDROP,  kCommon, "backdrop.hlsl",     "PSBackdrop",        m_psBackdrop)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BAKE_BACKDROP,p(L"backdrop.hlsl"),     IDR_CAMPFIRE_HLSL_BACKDROP,  kCommon, "backdrop.hlsl",     "PSBakeBackdrop",    m_psBakeBackdrop)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BAKE_REFL,    p(L"backdrop.hlsl"),     IDR_CAMPFIRE_HLSL_BACKDROP,  kCommon, "backdrop.hlsl",     "PSBakeReflEnv",     m_psBakeRefl)) return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_GEO,          p(L"campfire_geo.hlsl"), IDR_CAMPFIRE_HLSL_GEO,       kCommon, "campfire_geo.hlsl", "VSCampfireGeo",     m_vsGeo, &vsGeoBytes)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_GEO,          p(L"campfire_geo.hlsl"), IDR_CAMPFIRE_HLSL_GEO,       kCommon, "campfire_geo.hlsl", "PSCampfireGeo",     m_psGeo)) return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_FLAMES,       p(L"flames.hlsl"),       IDR_CAMPFIRE_HLSL_FLAMES,    kCommon, "flames.hlsl",       "VSFlames",          m_vsFlames, &vsFlmBytes)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_FLAMES,       p(L"flames.hlsl"),       IDR_CAMPFIRE_HLSL_FLAMES,    kCommon, "flames.hlsl",       "PSFlames",          m_psFlames)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_FLAMES_COMP,  p(L"flames.hlsl"),       IDR_CAMPFIRE_HLSL_FLAMES,    kCommon, "flames.hlsl",       "PSFlamesComposite", m_psFlamesComp)) return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_PARTICLES,    p(L"particles.hlsl"),    IDR_CAMPFIRE_HLSL_PARTICLES, kCommon, "particles.hlsl",    "VSParticles",       m_vsParticles, &vsPartBytes)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_SPARKS,       p(L"particles.hlsl"),    IDR_CAMPFIRE_HLSL_PARTICLES, kCommon, "particles.hlsl",    "PSSparks",          m_psSparks)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_SMOKE,        p(L"particles.hlsl"),    IDR_CAMPFIRE_HLSL_PARTICLES, kCommon, "particles.hlsl",    "PSSmoke",           m_psSmoke)) return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_VS_POST,         p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "VSPost",            m_vsPost)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BRIGHTPASS,   p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "PSBrightPass",      m_psBrightPass)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_BLUR,         p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "PSBlur",            m_psBlur)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveRecompile, IDR_CAMPFIRE_CSO_PS_COMPOSITE,    p(L"post.hlsl"),         IDR_CAMPFIRE_HLSL_POST,      kCommon, "post.hlsl",         "PSComposite",       m_psComposite)) return false;
 
         D3D11_INPUT_ELEMENT_DESC geoLayout[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -920,6 +960,116 @@ private:
             rgba.assign(static_cast<size_t>(w) * h * 4, 210);
         }
         return CreateMipmappedTextureRGBA8(m_device, m_context, w, h, rgba.data(), m_moonTex, m_moonSrv);
+    }
+
+    // Pre-bakes a tileable 64x64x64 RGBA8 3D volume (rgb = divergence-free curl vector, a = periodic smooth scalar noise)
+    // Used by flames.hlsl & campfire_geo.hlsl to replace 12-40 ALU Noise3D calls with single hardware trilinear taps!
+    bool CreateFireNoise3DTexture() {
+        m_noise3DSrv.Reset();
+        m_noise3DTex.Reset();
+
+        constexpr int N = 64;
+        constexpr int PER = 8; // 8 periodic lattice cells across 64 texels (p * 0.125 matches original Noise3D!)
+        constexpr int PMASK = PER - 1;
+        constexpr int NMASK = N - 1;
+
+        auto latticeHash = [](int x, int y, int z, uint32_t seed) -> float {
+            uint32_t h = static_cast<uint32_t>(x & PMASK) * 374761393u
+                       + static_cast<uint32_t>(y & PMASK) * 668265263u
+                       + static_cast<uint32_t>(z & PMASK) * 2147483647u
+                       + seed * 1597334677u;
+            h = (h ^ (h >> 13)) * 1274126177u;
+            h ^= (h >> 16);
+            return static_cast<float>(h & 0xFFFFu) * (1.0f / 65535.0f);
+        };
+
+        auto evalPeriodic3D = [&](float fx, float fy, float fz, uint32_t seed) -> float {
+            int ix = static_cast<int>(std::floor(fx));
+            int iy = static_cast<int>(std::floor(fy));
+            int iz = static_cast<int>(std::floor(fz));
+            float tx = fx - static_cast<float>(ix);
+            float ty = fy - static_cast<float>(iy);
+            float tz = fz - static_cast<float>(iz);
+            float ux = tx * tx * (3.0f - 2.0f * tx);
+            float uy = ty * ty * (3.0f - 2.0f * ty);
+            float uz = tz * tz * (3.0f - 2.0f * tz);
+
+            auto s = [&](int dx, int dy, int dz) { return latticeHash(ix + dx, iy + dy, iz + dz, seed); };
+            float nx00 = s(0,0,0) + (s(1,0,0) - s(0,0,0)) * ux;
+            float nx10 = s(0,1,0) + (s(1,1,0) - s(0,1,0)) * ux;
+            float nx01 = s(0,0,1) + (s(1,0,1) - s(0,0,1)) * ux;
+            float nx11 = s(0,1,1) + (s(1,1,1) - s(0,1,1)) * ux;
+            float nxy0 = nx00 + (nx10 - nx00) * uy;
+            float nxy1 = nx01 + (nx11 - nx01) * uy;
+            return nxy0 + (nxy1 - nxy0) * uz;
+        };
+
+        std::vector<float> potX(N * N * N), potY(N * N * N), potZ(N * N * N), scal(N * N * N);
+        const float step = static_cast<float>(PER) / static_cast<float>(N);
+        for (int z = 0; z < N; ++z) {
+            float fz = z * step;
+            for (int y = 0; y < N; ++y) {
+                float fy = y * step;
+                int row = (z * N + y) * N;
+                for (int x = 0; x < N; ++x) {
+                    float fx = x * step;
+                    int idx = row + x;
+                    potX[idx] = evalPeriodic3D(fx, fy, fz, 11u);
+                    potY[idx] = evalPeriodic3D(fx, fy, fz, 29u);
+                    potZ[idx] = evalPeriodic3D(fx, fy, fz, 53u);
+                    scal[idx] = evalPeriodic3D(fx, fy, fz, 97u);
+                }
+            }
+        }
+
+        auto at = [&](const std::vector<float>& f, int x, int y, int z) -> float {
+            return f[((z & NMASK) * N + (y & NMASK)) * N + (x & NMASK)];
+        };
+        auto toU8 = [](float v) -> uint8_t {
+            return static_cast<uint8_t>(Clamp01(v) * 255.0f + 0.5f);
+        };
+
+        std::vector<uint8_t> voxels(static_cast<size_t>(N) * N * N * 4);
+        for (int z = 0; z < N; ++z) {
+            for (int y = 0; y < N; ++y) {
+                for (int x = 0; x < N; ++x) {
+                    // Finite-difference curl of smooth 3D vector potential (matches original EvalFireCurl amplitude!)
+                    float dPz_dy = at(potZ, x, y + 1, z) - at(potZ, x, y - 1, z);
+                    float dPy_dz = at(potY, x, y, z + 1) - at(potY, x, y, z - 1);
+                    float dPx_dz = at(potX, x, y, z + 1) - at(potX, x, y, z - 1);
+                    float dPz_dx = at(potZ, x + 1, y, z) - at(potZ, x - 1, y, z);
+                    float dPy_dx = at(potY, x + 1, y, z) - at(potY, x - 1, y, z);
+                    float dPx_dy = at(potX, x, y + 1, z) - at(potX, x, y - 1, z);
+
+                    float cx = (dPz_dy - dPy_dz) * 1.45f;
+                    float cy = (dPx_dz - dPz_dx) * 1.45f;
+                    float cz = (dPy_dx - dPx_dy) * 1.45f;
+
+                    size_t o = (static_cast<size_t>(z * N + y) * N + x) * 4;
+                    voxels[o + 0] = toU8(cx * 0.5f + 0.5f);
+                    voxels[o + 1] = toU8(cy * 0.5f + 0.5f);
+                    voxels[o + 2] = toU8(cz * 0.5f + 0.5f);
+                    voxels[o + 3] = toU8(scal[(z * N + y) * N + x]);
+                }
+            }
+        }
+
+        D3D11_TEXTURE3D_DESC td{};
+        td.Width = N;
+        td.Height = N;
+        td.Depth = N;
+        td.MipLevels = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+        D3D11_SUBRESOURCE_DATA init{};
+        init.pSysMem = voxels.data();
+        init.SysMemPitch = N * 4;
+        init.SysMemSlicePitch = N * N * 4;
+
+        if (FAILED(m_device->CreateTexture3D(&td, &init, &m_noise3DTex))) return false;
+        return SUCCEEDED(m_device->CreateShaderResourceView(m_noise3DTex.Get(), nullptr, &m_noise3DSrv));
     }
 
     bool GenerateShorePbrTextures() {
@@ -1547,35 +1697,93 @@ private:
             }
         };
 
-        ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+        ID3D11ShaderResourceView* nullSrvs[8] = {};
         ID3D11Buffer* cbs[1] = { m_cbFrame.Get() };
-        ID3D11SamplerState* samps[2] = { m_samplerLinear.Get(), m_samplerAnisoWrap.Get() };
+        ID3D11SamplerState* samps[3] = { m_samplerLinear.Get(), m_samplerAnisoWrap.Get(), m_samplerLinearWrap.Get() };
 
         m_context->VSSetConstantBuffers(0, 1, cbs);
         m_context->PSSetConstantBuffers(0, 1, cbs);
-        m_context->PSSetSamplers(0, 2, samps);
+        m_context->PSSetSamplers(0, 3, samps);
+
+        // Check if static backdrop + reflection LUT cache needs one-time bake
+        const bool needBake = !m_staticCacheValid
+            || (m_cachedMood != m_skyMood)
+            || (std::fabs(m_cachedStars - m_starMilkyWay) > 1e-4f)
+            || (m_skyMood == 1 && std::fabs(m_cachedMoonPosX - m_moonPosX) > 1e-4f)
+            || (m_cachedSceneW != m_sceneWidth)
+            || (m_cachedSceneH != m_sceneHeight)
+            || (std::fabs(m_cachedTaskbar - m_taskbarBottomFrac) > 1e-4f);
+
+        if (needBake) {
+            // BAKE 1: Panoramic Reflection LUT (1024x256 RGBA16F)
+            updateFrameCB(1024, 256, 0.0f, 0.0f, 0.36f);
+            D3D11_VIEWPORT vpRefl{0, 0, 1024.0f, 256.0f, 0.0f, 1.0f};
+            m_context->RSSetViewports(1, &vpRefl);
+            ID3D11RenderTargetView* rtvRefl = m_reflEnvRtv.Get();
+            m_context->OMSetRenderTargets(1, &rtvRefl, nullptr);
+            m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+            m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
+            m_context->RSSetState(m_rsNoCull.Get());
+            m_context->IASetInputLayout(nullptr);
+            m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            m_context->VSSetShader(m_vsBackdrop.Get(), nullptr, 0);
+            m_context->PSSetShader(m_psBakeRefl.Get(), nullptr, 0);
+            ID3D11ShaderResourceView* moonOnly[1] = { m_moonSrv.Get() };
+            m_context->PSSetShaderResources(0, 1, moonOnly);
+            m_context->Draw(3, 0);
+            m_context->PSSetShaderResources(0, 8, nullSrvs);
+
+            // BAKE 2: Full-Res 3-MRT + SV_Depth Static Scene & PBR Shoreline Cache
+            updateFrameCB(m_sceneWidth, m_sceneHeight, 0.0f, 0.0f, 0.36f);
+            D3D11_VIEWPORT vpBake{0, 0, static_cast<float>(m_sceneWidth), static_cast<float>(m_sceneHeight), 0.0f, 1.0f};
+            m_context->RSSetViewports(1, &vpBake);
+            ID3D11RenderTargetView* bakeRtvs[3] = { m_cacheRtv0.Get(), m_cacheRtv1.Get(), m_cacheRtv2.Get() };
+            m_context->ClearDepthStencilView(m_staticDsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
+            m_context->OMSetRenderTargets(3, bakeRtvs, m_staticDsv.Get());
+            m_context->OMSetDepthStencilState(m_dssDepthAlwaysWrite.Get(), 0);
+            m_context->PSSetShader(m_psBakeBackdrop.Get(), nullptr, 0);
+            ID3D11ShaderResourceView* bakeSrvs[3] = { m_moonSrv.Get(), m_shoreAlbedoRoughSrv.Get(), m_shoreNormalAoSrv.Get() };
+            m_context->PSSetShaderResources(0, 3, bakeSrvs);
+            m_context->Draw(3, 0);
+            m_context->PSSetShaderResources(0, 8, nullSrvs);
+            ID3D11RenderTargetView* nullRtvs[3] = { nullptr, nullptr, nullptr };
+            m_context->OMSetRenderTargets(3, nullRtvs, nullptr);
+
+            m_staticCacheValid = true;
+            m_cachedMood       = m_skyMood;
+            m_cachedStars      = m_starMilkyWay;
+            m_cachedMoonPosX   = m_moonPosX;
+            m_cachedSceneW     = m_sceneWidth;
+            m_cachedSceneH     = m_sceneHeight;
+            m_cachedTaskbar    = m_taskbarBottomFrac;
+        }
+
+        // Copy cached static depth (shoreline/lake/sky) directly into live depth buffer (~0.008 ms!)
+        m_context->CopyResource(m_sceneDepthTex.Get(), m_staticDepthTex.Get());
 
         D3D11_VIEWPORT vpScene{0, 0, static_cast<float>(m_sceneWidth), static_cast<float>(m_sceneHeight), 0.0f, 1.0f};
         m_context->RSSetViewports(1, &vpScene);
 
-        // PASS 1a: Backdrop (Sky + NASA Moon + Mountains + Lake + PBR Shingle) -> SceneHDR + Depth
+        // PASS 1a: Ultra-Fast Dynamic Backdrop over Cached Static Sky/Lake/Shoreline -> SceneHDR
         updateFrameCB(m_sceneWidth, m_sceneHeight, 0.0f, 0.0f, 0.36f);
         ID3D11RenderTargetView* rtvScene = m_sceneHdrRtv.Get();
-        m_context->ClearDepthStencilView(m_sceneDsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-        m_context->OMSetRenderTargets(1, &rtvScene, m_sceneDsv.Get());
+        m_context->OMSetRenderTargets(1, &rtvScene, nullptr);
         m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-        m_context->OMSetDepthStencilState(m_dssDepthAlwaysWrite.Get(), 0);
+        m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
         m_context->RSSetState(m_rsNoCull.Get());
         m_context->IASetInputLayout(nullptr);
         m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         m_context->VSSetShader(m_vsBackdrop.Get(), nullptr, 0);
         m_context->PSSetShader(m_psBackdrop.Get(), nullptr, 0);
-        ID3D11ShaderResourceView* backSrvs[3] = { m_moonSrv.Get(), m_shoreAlbedoRoughSrv.Get(), m_shoreNormalAoSrv.Get() };
-        m_context->PSSetShaderResources(0, 3, backSrvs);
+        ID3D11ShaderResourceView* dynSrvs[5] = {
+            m_cacheSrv0.Get(), m_cacheSrv1.Get(), m_cacheSrv2.Get(), m_staticDepthSrv.Get(), m_reflEnvSrv.Get()
+        };
+        m_context->PSSetShaderResources(3, 5, dynSrvs);
         m_context->Draw(3, 0);
-        m_context->PSSetShaderResources(0, 3, nullSrvs);
+        m_context->PSSetShaderResources(0, 8, nullSrvs);
 
         // PASS 1b: 3D Campfire Geometry (Boulders + Shore Rocks + Charred Logs + Ember Bed)
+        m_context->OMSetRenderTargets(1, &rtvScene, m_sceneDsv.Get());
         m_context->OMSetDepthStencilState(m_dssDepthDefault.Get(), 0);
         m_context->RSSetState(m_rsCullBack.Get());
         m_context->IASetInputLayout(m_ilGeo.Get());
@@ -1585,27 +1793,53 @@ private:
         m_context->IASetIndexBuffer(m_campfireGeoMesh.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
         m_context->VSSetShader(m_vsGeo.Get(), nullptr, 0);
         m_context->PSSetShader(m_psGeo.Get(), nullptr, 0);
+        ID3D11ShaderResourceView* geoSrvs[1] = { m_noise3DSrv.Get() };
+        m_context->PSSetShaderResources(0, 1, geoSrvs);
         m_context->DrawIndexed(m_campfireGeoMesh.indexCount, 0, 0);
+        m_context->PSSetShaderResources(0, 1, nullSrvs);
 
-        // Unbind DSV so volumetric flames & particles can sample hardware scene depth SRV
-        m_context->OMSetRenderTargets(1, &rtvScene, nullptr);
+        // Unbind DSV so volumetric flames & particles can sample full-res hardware scene depth SRV
         m_context->OMSetDepthStencilState(m_dssNoDepth.Get(), 0);
 
-        // PASS 1c: 68-step Volumetric 3D Curl-Turbulence HDR Flames
-        m_context->RSSetState(m_rsCullFront.Get());
-        m_context->OMSetBlendState(m_bsPremul.Get(), nullptr, 0xFFFFFFFF);
-        m_context->IASetInputLayout(m_ilFlames.Get());
-        UINT flmStride = m_flameBoxMesh.stride;
-        ID3D11Buffer* vbFlm = m_flameBoxMesh.vb.Get();
-        m_context->IASetVertexBuffers(0, 1, &vbFlm, &flmStride, &offset);
-        m_context->IASetIndexBuffer(m_flameBoxMesh.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
-        m_context->VSSetShader(m_vsFlames.Get(), nullptr, 0);
-        m_context->PSSetShader(m_psFlames.Get(), nullptr, 0);
+        // PASS 1c-1: Half-Res Volumetric 3D Curl-Turbulence HDR Flames -> m_flameHalfTex
+        {
+            const float clearZero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            m_context->ClearRenderTargetView(m_flameHalfRtv.Get(), clearZero);
+            ID3D11RenderTargetView* rtvFlame = m_flameHalfRtv.Get();
+            m_context->OMSetRenderTargets(1, &rtvFlame, nullptr);
+            D3D11_VIEWPORT vpHalf{0, 0, static_cast<float>(m_bloomWidth), static_cast<float>(m_bloomHeight), 0.0f, 1.0f};
+            m_context->RSSetViewports(1, &vpHalf);
+            updateFrameCB(m_bloomWidth, m_bloomHeight, 0.0f, 0.0f, 0.36f);
+
+            m_context->RSSetState(m_rsCullFront.Get());
+            m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+            m_context->IASetInputLayout(m_ilFlames.Get());
+            UINT flmStride = m_flameBoxMesh.stride;
+            ID3D11Buffer* vbFlm = m_flameBoxMesh.vb.Get();
+            m_context->IASetVertexBuffers(0, 1, &vbFlm, &flmStride, &offset);
+            m_context->IASetIndexBuffer(m_flameBoxMesh.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
+            m_context->VSSetShader(m_vsFlames.Get(), nullptr, 0);
+            m_context->PSSetShader(m_psFlames.Get(), nullptr, 0);
+            ID3D11ShaderResourceView* flmSrvs[2] = { m_sceneDepthSrv.Get(), m_noise3DSrv.Get() };
+            m_context->PSSetShaderResources(0, 2, flmSrvs);
+            m_context->DrawIndexed(m_flameBoxMesh.indexCount, 0, 0);
+            m_context->PSSetShaderResources(0, 3, nullSrvs);
+
+            // PASS 1c-2: Bilinear Premul Composite of Half-Res Flames onto Full-Res SceneHDR (flame box only!)
+            m_context->OMSetRenderTargets(1, &rtvScene, nullptr);
+            m_context->RSSetViewports(1, &vpScene);
+            updateFrameCB(m_sceneWidth, m_sceneHeight, 0.0f, 0.0f, 0.36f);
+            m_context->OMSetBlendState(m_bsPremul.Get(), nullptr, 0xFFFFFFFF);
+            m_context->PSSetShader(m_psFlamesComp.Get(), nullptr, 0);
+            ID3D11ShaderResourceView* flmCompSrvs[3] = { nullptr, nullptr, m_flameHalfSrv.Get() };
+            m_context->PSSetShaderResources(0, 3, flmCompSrvs);
+            m_context->DrawIndexed(m_flameBoxMesh.indexCount, 0, 0);
+            m_context->PSSetShaderResources(0, 3, nullSrvs);
+        }
+
+        // PASS 1d: Smoke Wisps + Sparks & Glowing Ash Flakes (rebind scene depth for particle soft-clip)
         ID3D11ShaderResourceView* srvDepth = m_sceneDepthSrv.Get();
         m_context->PSSetShaderResources(0, 1, &srvDepth);
-        m_context->DrawIndexed(m_flameBoxMesh.indexCount, 0, 0);
-
-        // PASS 1d: Smoke Wisps + Sparks & Glowing Ash Flakes
         UploadParticles();
         m_context->RSSetState(m_rsNoCull.Get());
         m_context->IASetInputLayout(m_ilParticles.Get());
@@ -1644,7 +1878,7 @@ private:
         m_context->Draw(3, 0);
         m_context->PSSetShaderResources(0, 3, nullSrvs);
 
-        const float blurScales[3] = { 1.15f, 2.25f, 3.80f };
+        const float blurScales[2] = { 1.35f, 3.10f };
         m_context->PSSetShader(m_psBlur.Get(), nullptr, 0);
         for (float scale : blurScales) {
             ID3D11RenderTargetView* rtvB = m_bloomRtvB.Get();
@@ -1707,18 +1941,34 @@ private:
     ComPtr<ID3D11DepthStencilView> m_sceneDsv;
     ComPtr<ID3D11ShaderResourceView> m_sceneHdrSrv, m_sceneDepthSrv, m_bloomSrvA, m_bloomSrvB;
 
+    // Static backdrop cache (3-MRT + Depth + 1024x256 Reflection LUT) & half-res flame volume
+    ComPtr<ID3D11Texture2D> m_cacheTex0, m_cacheTex1, m_cacheTex2, m_staticDepthTex, m_reflEnvTex, m_flameHalfTex;
+    ComPtr<ID3D11RenderTargetView> m_cacheRtv0, m_cacheRtv1, m_cacheRtv2, m_reflEnvRtv, m_flameHalfRtv;
+    ComPtr<ID3D11DepthStencilView> m_staticDsv;
+    ComPtr<ID3D11ShaderResourceView> m_cacheSrv0, m_cacheSrv1, m_cacheSrv2, m_staticDepthSrv, m_reflEnvSrv, m_flameHalfSrv;
+    bool m_staticCacheValid = false;
+    int m_cachedMood = -1;
+    float m_cachedStars = -1.0f;
+    float m_cachedMoonPosX = -99.0f;
+    uint32_t m_cachedSceneW = 0, m_cachedSceneH = 0;
+    float m_cachedTaskbar = -1.0f;
+
     ComPtr<ID3D11Texture2D> m_moonTex, m_shoreAlbedoRoughTex, m_shoreNormalAoTex;
     ComPtr<ID3D11ShaderResourceView> m_moonSrv, m_shoreAlbedoRoughSrv, m_shoreNormalAoSrv;
+    ComPtr<ID3D11Texture3D> m_noise3DTex;
+    ComPtr<ID3D11ShaderResourceView> m_noise3DSrv;
 
     ComPtr<ID3D11VertexShader> m_vsBackdrop, m_vsGeo, m_vsFlames, m_vsParticles, m_vsPost;
-    ComPtr<ID3D11PixelShader>  m_psBackdrop, m_psGeo, m_psFlames, m_psSparks, m_psSmoke, m_psBrightPass, m_psBlur, m_psComposite;
+    ComPtr<ID3D11PixelShader>  m_psBackdrop, m_psBakeBackdrop, m_psBakeRefl, m_psGeo;
+    ComPtr<ID3D11PixelShader>  m_psFlames, m_psFlamesComp, m_psSparks, m_psSmoke;
+    ComPtr<ID3D11PixelShader>  m_psBrightPass, m_psBlur, m_psComposite;
     ComPtr<ID3D11InputLayout>  m_ilGeo, m_ilFlames, m_ilParticles;
 
     ComPtr<ID3D11Buffer> m_cbFrame, m_sparkInstVb, m_smokeInstVb;
     ComPtr<ID3D11RasterizerState> m_rsCullBack, m_rsCullFront, m_rsNoCull;
     ComPtr<ID3D11DepthStencilState> m_dssDepthAlwaysWrite, m_dssDepthDefault, m_dssNoDepth;
     ComPtr<ID3D11BlendState> m_bsAlpha, m_bsPremul, m_bsAdditive;
-    ComPtr<ID3D11SamplerState> m_samplerLinear, m_samplerAnisoWrap;
+    ComPtr<ID3D11SamplerState> m_samplerLinear, m_samplerAnisoWrap, m_samplerLinearWrap;
 
     GpuMesh m_campfireGeoMesh;
     GpuMesh m_flameBoxMesh;

@@ -6,9 +6,11 @@
 #include "scenes/scene_registry.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <numeric>
 
 using Microsoft::WRL::ComPtr;
 
@@ -451,6 +453,251 @@ bool SuiteEngine::RunSwitchAllSelfTest(uint32_t width, uint32_t height, const st
     eng.Shutdown();
     Logger::Info(L"RunSwitchAllSelfTest PASSED (" + std::to_wstring(scenes.size()) + L" scenes x 2 passes).");
     return true;
+}
+
+bool SuiteEngine::RunGpuBenchAll(uint32_t width, uint32_t height,
+                                 const std::wstring& exeDir,
+                                 int warmupFrames,
+                                 int measureFrames,
+                                 bool filterSingle,
+                                 SceneId filterScene,
+                                 const std::vector<std::wstring>& extraArgs) {
+    width = std::max<uint32_t>(1, width);
+    height = std::max<uint32_t>(1, height);
+    warmupFrames = std::max(1, warmupFrames);
+    measureFrames = std::max(5, measureFrames);
+
+    // Emit every line to both Logger (live_wallpaper_suite.log) and stdout/console
+    HANDLE hStdOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    bool attachedConsole = false;
+    if (!hStdOut || hStdOut == INVALID_HANDLE_VALUE) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            attachedConsole = true;
+            hStdOut = GetStdHandle(STD_OUTPUT_HANDLE);
+        }
+    }
+    auto emitLine = [&](const std::wstring& line) {
+        Logger::Info(line);
+        if (hStdOut && hStdOut != INVALID_HANDLE_VALUE) {
+            std::string utf8 = WideToUtf8(line) + "\r\n";
+            DWORD written = 0;
+            WriteFile(hStdOut, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+        }
+    };
+
+    TaskbarMetrics tb{};
+    tb.bottomFrac = std::clamp(48.0f / static_cast<float>(height), 0.02f, 0.065f);
+    tb.signedOffsetNdc = tb.bottomFrac;
+
+    SuiteEngine eng;
+    if (!eng.Init(nullptr, width, height, exeDir, PresentMode::HwndFlip, 1.0f, true, tb)) {
+        emitLine(L"ERROR: RunGpuBenchAll failed to initialize D3D11 device.");
+        if (attachedConsole) FreeConsole();
+        return false;
+    }
+
+    // Query active GPU adapter name for self-documenting benchmark output
+    std::wstring adapterName = L"Unknown GPU";
+    {
+        ComPtr<IDXGIDevice> dxgiDev;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC desc{};
+        if (SUCCEEDED(eng.m_device.As(&dxgiDev)) && dxgiDev &&
+            SUCCEEDED(dxgiDev->GetAdapter(&adapter)) && adapter &&
+            SUCCEEDED(adapter->GetDesc(&desc))) {
+            adapterName = desc.Description;
+        }
+    }
+
+    D3D11_TEXTURE2D_DESC outDesc{};
+    outDesc.Width = width;
+    outDesc.Height = height;
+    outDesc.MipLevels = 1;
+    outDesc.ArraySize = 1;
+    outDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    outDesc.SampleDesc.Count = 1;
+    outDesc.Usage = D3D11_USAGE_DEFAULT;
+    outDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    ComPtr<ID3D11Texture2D> outTex;
+    ComPtr<ID3D11RenderTargetView> outRtv;
+    if (FAILED(eng.m_device->CreateTexture2D(&outDesc, nullptr, &outTex)) ||
+        FAILED(eng.m_device->CreateRenderTargetView(outTex.Get(), nullptr, &outRtv))) {
+        emitLine(L"ERROR: RunGpuBenchAll failed to create offscreen RGBA8 target.");
+        eng.Shutdown();
+        if (attachedConsole) FreeConsole();
+        return false;
+    }
+
+    constexpr int RING_SIZE = 4;
+    struct QuerySlot {
+        ComPtr<ID3D11Query> disjoint;
+        ComPtr<ID3D11Query> tsBegin;
+        ComPtr<ID3D11Query> tsEnd;
+        bool inFlight = false;
+    };
+    std::array<QuerySlot, RING_SIZE> ring{};
+    D3D11_QUERY_DESC qDisjDesc{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+    D3D11_QUERY_DESC qTsDesc{ D3D11_QUERY_TIMESTAMP, 0 };
+    D3D11_QUERY_DESC qEvDesc{ D3D11_QUERY_EVENT, 0 };
+    ComPtr<ID3D11Query> warmupFence;
+    if (FAILED(eng.m_device->CreateQuery(&qEvDesc, &warmupFence))) {
+        eng.Shutdown();
+        if (attachedConsole) FreeConsole();
+        return false;
+    }
+    for (int i = 0; i < RING_SIZE; ++i) {
+        if (FAILED(eng.m_device->CreateQuery(&qDisjDesc, &ring[i].disjoint)) ||
+            FAILED(eng.m_device->CreateQuery(&qTsDesc, &ring[i].tsBegin)) ||
+            FAILED(eng.m_device->CreateQuery(&qTsDesc, &ring[i].tsEnd))) {
+            emitLine(L"ERROR: RunGpuBenchAll failed to create D3D11 timestamp queries.");
+            eng.Shutdown();
+            if (attachedConsole) FreeConsole();
+            return false;
+        }
+    }
+
+    auto waitGetData = [&](ID3D11Query* q, void* dst, UINT size) -> bool {
+        for (int spin = 0; spin < 200000; ++spin) {
+            HRESULT hr = eng.m_context->GetData(q, dst, size, 0);
+            if (hr == S_OK) return true;
+            if (hr != S_FALSE) return false;
+            if ((spin & 63) == 63) Sleep(0);
+        }
+        return false;
+    };
+
+    auto resolveSlot = [&](int idx, std::vector<double>& samplesMs) {
+        auto& slot = ring[idx];
+        if (!slot.inFlight) return;
+        slot.inFlight = false;
+
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disj{};
+        if (!waitGetData(slot.disjoint.Get(), &disj, sizeof(disj))) return;
+        if (disj.Disjoint || disj.Frequency == 0) return;
+
+        UINT64 t0 = 0, t1 = 0;
+        if (!waitGetData(slot.tsBegin.Get(), &t0, sizeof(t0))) return;
+        if (!waitGetData(slot.tsEnd.Get(), &t1, sizeof(t1))) return;
+        if (t1 >= t0) {
+            double ms = static_cast<double>(t1 - t0) * 1000.0 / static_cast<double>(disj.Frequency);
+            samplesMs.push_back(ms);
+        }
+    };
+
+    std::vector<SceneId> scenes;
+    if (filterSingle) {
+        if (IsSceneAvailable(filterScene)) scenes.push_back(filterScene);
+    } else {
+        scenes = GetAvailableSceneIds();
+    }
+    if (scenes.empty()) {
+        emitLine(L"ERROR: No matching scene available for GPU benchmark.");
+        eng.Shutdown();
+        if (attachedConsole) FreeConsole();
+        return false;
+    }
+
+    constexpr double TARGET_MS = 0.60;
+    wchar_t hdr[256]{};
+    swprintf_s(hdr, L"=== LiveWallpaperSuite GPU Benchmark (%ux%u, warmup=%d, frames=%d, target=%.2f ms) ===",
+               width, height, warmupFrames, measureFrames, TARGET_MS);
+    emitLine(hdr);
+    emitLine(L"GPU: " + adapterName);
+    emitLine(L"scene              |  min_ms | median_ms |  avg_ms |  p95_ms | status");
+    emitLine(L"-------------------+---------+-----------+---------+---------+-------");
+
+    const float dt = 1.0f / 60.0f;
+    bool allOk = true;
+    int passCount = 0;
+
+    for (SceneId sid : scenes) {
+        auto probe = CreateSceneById(sid);
+        if (!probe) { allOk = false; continue; }
+        SceneParams params = MakeDefaultParams(probe->Descriptor());
+        if (!extraArgs.empty()) {
+            probe->HandlePreviewArgs(extraArgs, params);
+        }
+        probe.reset();
+
+        if (!eng.SwitchScene(sid, params, true)) {
+            emitLine(L"ERROR: SwitchScene failed for " + Utf8ToWide(SceneIdToKey(sid)));
+            allOk = false;
+            continue;
+        }
+        if (!extraArgs.empty()) {
+            eng.ActiveScene()->HandlePreviewArgs(extraArgs, params);
+            eng.ActiveScene()->ApplyParams(params, true);
+        }
+
+        // Warmup frames so static caches (riverbed DoF, mountain 3-MRT, sky caches) bake cleanly
+        float elapsed = 0.0f;
+        for (int f = 0; f < warmupFrames; ++f) {
+            eng.ActiveScene()->UpdateAndRender(outRtv.Get(), width, height, dt, elapsed);
+            elapsed += dt;
+        }
+        eng.m_context->End(warmupFence.Get());
+        eng.m_context->Flush();
+        BOOL fenceDone = FALSE;
+        waitGetData(warmupFence.Get(), &fenceDone, sizeof(fenceDone));
+
+        for (auto& s : ring) s.inFlight = false;
+
+        std::vector<double> samplesMs;
+        samplesMs.reserve(static_cast<size_t>(measureFrames));
+
+        for (int f = 0; f < measureFrames; ++f) {
+            int slotIdx = f % RING_SIZE;
+            if (ring[slotIdx].inFlight) {
+                resolveSlot(slotIdx, samplesMs);
+            }
+            eng.m_context->Begin(ring[slotIdx].disjoint.Get());
+            eng.m_context->End(ring[slotIdx].tsBegin.Get());
+            eng.ActiveScene()->UpdateAndRender(outRtv.Get(), width, height, dt, elapsed);
+            eng.m_context->End(ring[slotIdx].tsEnd.Get());
+            eng.m_context->End(ring[slotIdx].disjoint.Get());
+            ring[slotIdx].inFlight = true;
+            elapsed += dt;
+        }
+
+        // Flush and resolve all remaining in-flight queries
+        eng.m_context->Flush();
+        for (int i = 0; i < RING_SIZE; ++i) {
+            resolveSlot((measureFrames + i) % RING_SIZE, samplesMs);
+        }
+
+        std::wstring keyW = Utf8ToWide(SceneIdToKey(sid));
+        if (samplesMs.empty()) {
+            emitLine(keyW + L" | ERROR: no valid GPU timestamp samples");
+            allOk = false;
+            continue;
+        }
+
+        std::sort(samplesMs.begin(), samplesMs.end());
+        const size_t n = samplesMs.size();
+        const double minMs = samplesMs.front();
+        const double medMs = (n % 2 == 1)
+            ? samplesMs[n / 2]
+            : 0.5 * (samplesMs[n / 2 - 1] + samplesMs[n / 2]);
+        const double avgMs = std::accumulate(samplesMs.begin(), samplesMs.end(), 0.0) / static_cast<double>(n);
+        const size_t p95Idx = std::min(n - 1, static_cast<size_t>(std::ceil(0.95 * static_cast<double>(n))) - 1);
+        const double p95Ms = samplesMs[p95Idx];
+        const bool pass = (medMs <= TARGET_MS);
+        if (pass) ++passCount;
+
+        wchar_t row[256]{};
+        swprintf_s(row, L"%-18s | %7.3f |   %7.3f | %7.3f | %7.3f | %s",
+                   keyW.c_str(), minMs, medMs, avgMs, p95Ms, pass ? L"PASS" : L"OVER");
+        emitLine(row);
+    }
+
+    wchar_t summary[160]{};
+    swprintf_s(summary, L"=== Summary: %d/%zu scenes <= %.2f ms ===", passCount, scenes.size(), TARGET_MS);
+    emitLine(summary);
+
+    eng.Shutdown();
+    if (attachedConsole) FreeConsole();
+    return allOk;
 }
 
 } // namespace suite

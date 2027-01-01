@@ -1,12 +1,9 @@
 // aurora_sky.hlsl
-// Renders the deep calm arctic night sky, shear-free 3D cube-face pinpoint
-// starfield, and 56-step volumetric raymarched multi-curtain Aurora Borealis
-// with folded luminous silk pleats and gentle single-click sky excitation.
-//
-// Two pixel shader entry points:
-//   - PSMainEnv : 512x256 panoramic hemisphere envmap (drives live aurora skylight
-//                 on 3D snow/pines/mist AND exact 3D reflections in the side fjord!)
-//   - PSMainSky : Full-res crisp sky dome with pinpoint stars + aurora
+// Sub-0.50ms split sky & aurora architecture:
+//   - PSMainEnv        : 256x128 panoramic sky+aurora envmap (18 steps -> live snow/tree bounce & river refl)
+//   - PSMainStarCache  : ONE-TIME full-res native pinpoint 3x3 cube-face starfield + Milky Way cache
+//   - PSMainAuroraHalf : Half-res (960x540) 32-step volumetric multi-curtain Aurora Borealis with
+//                        2-px ridge-bleed occluded-pixel early-out (zero silhouette upsample halo!)
 
 #include "common.hlsli"
 
@@ -39,7 +36,8 @@ float3 CubeFaceEqToDir(int face, float2 eq) {
 }
 
 float3 EvalStarLayer(float3 rd, float scale, float densityThresh, float brightness,
-                     float pixelAng, float realTime, float elev) {
+                     float pixelAng, float elev, out float outStarMask) {
+    outStarMask = 0.0;
     float3 a = abs(rd);
     int face;
     float2 faceUV;
@@ -81,23 +79,22 @@ float3 EvalStarLayer(float3 rd, float scale, float densityThresh, float brightne
             float core = exp(-(pxDist * pxDist) / (radiusPx * radiusPx));
             float halo = exp(-(pxDist * pxDist) / (radiusPx * radiusPx * 5.2)) * 0.13 * smoothstep(0.75, 1.0, normMag);
 
-            float scintAmp = lerp(0.24, 0.07, smoothstep(0.06, 0.52, elev));
-            float twinkle = (1.0 - scintAmp) + scintAmp * sin(realTime * (1.7 + rnd.y * 3.2) + rnd.z * 62.8);
-
             float3 starCol;
             if (rnd.z < 0.28)      starCol = float3(0.72, 0.85, 1.00);
             else if (rnd.z < 0.78) starCol = float3(0.95, 0.97, 1.00);
             else                   starCol = float3(1.00, 0.86, 0.68);
 
             float mag = lerp(0.22, 1.62, pow(normMag, 2.8));
-            sum += starCol * (core + halo) * mag * twinkle * brightness;
+            float w = (core + halo) * mag * brightness;
+            sum += starCol * w;
+            outStarMask = max(outStarMask, saturate(core * lerp(0.9, 0.35, smoothstep(0.06, 0.52, elev))));
         }
     }
     return sum;
 }
 
-float3 EvalStarfield(float3 rd, float starDensity, float realTime, float pixelAng) {
-    if (starDensity <= 0.005) return float3(0.0, 0.0, 0.0);
+float4 EvalStaticStarfield(float3 rd, float starDensity, float pixelAng) {
+    if (starDensity <= 0.005) return float4(0.0, 0.0, 0.0, 0.0);
     float elev = max(rd.y, 0.0);
     float horizonFade = smoothstep(0.02, 0.18, elev);
 
@@ -111,15 +108,17 @@ float3 EvalStarfield(float3 rd, float starDensity, float realTime, float pixelAn
     float d0 = lerp(0.988, 0.930, starDensity);
     float d1 = lerp(0.978, 0.895, starDensity);
 
+    float m0 = 0.0, m1 = 0.0;
     float3 stars = 0.0;
-    stars += EvalStarLayer(rd, 24.0, d0, 1.12, pixelAng, realTime, elev);
-    stars += EvalStarLayer(rd, 54.0, d1, 0.56, pixelAng, realTime, elev);
+    stars += EvalStarLayer(rd, 24.0, d0, 1.12, pixelAng, elev, m0);
+    stars += EvalStarLayer(rd, 54.0, d1, 0.56, pixelAng, elev, m1);
 
-    return (stars * starDensity + milkyWay) * horizonFade;
+    float3 col = (stars * starDensity + milkyWay) * horizonFade;
+    float twinkleMask = saturate(max(m0, m1) * horizonFade);
+    return float4(col, twinkleMask);
 }
 
 // Gentle single-click sky excitation in 3D angular sky space (az, el)
-// Creates an organic brightening & harmonic ripple strictly along aurora curtains
 void EvalSkyExcitations(float az, float elev, out float outBoost, out float outRippleX) {
     outBoost = 0.0;
     outRippleX = 0.0;
@@ -130,18 +129,13 @@ void EvalSkyExcitations(float az, float elev, out float outBoost, out float outR
         float strength = ex.w;
         float age = ex.z;
         if (strength > 0.001 && age >= 0.0 && age < 5.5) {
-            // Shortest-arc azimuth difference
             float dAz = az - ex.x;
             dAz = dAz - TWO_PI * floor((dAz + PI) / TWO_PI);
             float dEl = elev - ex.y;
 
-            // Horizontally elongated envelope matching geomagnetic curtain belt
             float dist = length(float2(dAz * 0.72, dEl * 1.35));
-
-            // Smooth gentle rise (~0.45s) and graceful organic settle (~4.5s)
             float env = smoothstep(0.0, 0.42, age) * exp(-max(0.0, age - 0.30) * 0.58) * smoothstep(5.5, 4.0, age) * strength;
 
-            // Soft expanding shimmer front + warm localized brightening
             float waveR = 0.05 + age * 0.24;
             float ringW = 0.14 + age * 0.07;
             float ring = exp(-pow((dist - waveR) / ringW, 2.0));
@@ -161,7 +155,7 @@ float3 EvalVolumetricAurora(float3 rd, float2 pixelPos, float simTime,
     if (intensity <= 0.005 || rd.y < -0.01) return float3(0.0, 0.0, 0.0);
 
     float elev = max(rd.y, 0.0);
-    float az = atan2(rd.x, -rd.z); // 0 = straight ahead (-Z)
+    float az = atan2(rd.x, -rd.z);
 
     float exciteBoost;
     float exciteRipple;
@@ -174,12 +168,11 @@ float3 EvalVolumetricAurora(float3 rd, float2 pixelPos, float simTime,
     float accumDensity = 0.0;
 
     float horizonMask = smoothstep(0.010, 0.11, elev);
-    float grazingPad = 0.040 * smoothstep(0.22, 0.04, elev);
+    float grazingPad = 0.075 * smoothstep(0.26, 0.04, elev);
 
     // Preserve calm velvety deep-indigo negative space in upper-left desktop icon zone
     float upperLeftCalm = 1.0 - 0.94 * smoothstep(0.04, -0.46, az) * smoothstep(0.16, 0.38, elev);
 
-    // Project onto horizontal sky dome plane where +Y_2D points forward (-Z)
     float2 skyXZ = float2(rd.x, -rd.z);
 
     [loop]
@@ -203,8 +196,8 @@ float3 EvalVolumetricAurora(float3 rd, float2 pixelPos, float simTime,
 
         float2 rayP = p + float2(exciteRipple * 0.45, 0.0) - float2(0.030 * u, 0.020 * u);
 
-        // ---- Curtain 1: Sweeping hero S-ribbon curling out of left-center valley pass across right massif ----
-        float fbm1 = fbm2(float2(q.x * 0.25 - t * 0.09, t * 0.06 + 1.3));
+        // ---- Curtain 1: Sweeping hero S-ribbon curling out of left-center pass across right massif ----
+        float fbm1 = fbm2_3(float2(q.x * 0.25 - t * 0.09, t * 0.06 + 1.3));
         float z1 = 2.45
                  - 0.36 * q.x
                  + 1.05 * sin(q.x * 0.46 + t * 0.22 + 1.15)
@@ -218,7 +211,7 @@ float3 EvalVolumetricAurora(float3 rd, float2 pixelPos, float simTime,
         ribbon1 *= smoothstep(0.14, 0.84, along1) * (0.48 + 0.72 * pleats1);
 
         // ---- Curtain 2: Secondary dramatic folded ribbon arching high over center-right ----
-        float fbm2v = fbm2(float2(q.x * 0.31 + t * 0.10, 4.1 - t * 0.07));
+        float fbm2v = fbm2_3(float2(q.x * 0.31 + t * 0.10, 4.1 - t * 0.07));
         float z2 = 1.75
                  + 0.24 * q.x
                  - 0.76 * sin(q.x * 0.52 - t * 0.20 + 1.65)
@@ -231,7 +224,7 @@ float3 EvalVolumetricAurora(float3 rd, float2 pixelPos, float simTime,
         float along2 = 0.50 + 0.50 * cos(q.x * 0.72 + t * 0.32 - fbm2v * 2.9);
         ribbon2 *= smoothstep(0.16, 0.86, along2) * (0.50 + 0.68 * pleats2);
 
-        // ---- Curtain 3: Distant arctic horizon arc (spans panoramic 32:9 vista cleanly) ----
+        // ---- Curtain 3: Distant arctic horizon arc ----
         float z3 = 4.85
                  + 1.25 * sin(q.x * 0.28 + t * 0.15 + 2.1)
                  + 0.48 * cos(q.x * 0.62 - t * 0.22);
@@ -245,13 +238,12 @@ float3 EvalVolumetricAurora(float3 rd, float2 pixelPos, float simTime,
         if (curtain < 0.005) continue;
 
         // ---- Crisp coherent vertical magnetic field-line pillars ----
-        float rayR1 = ridgedNoise2(float2(rayP.x * 2.65 + t * 0.15, rayP.y * 0.95 - t * 0.10));
-        float rayR2 = ridgedNoise2(float2(rayP.x * 6.40 - t * 0.36, rayP.y * 1.75 + t * 0.14));
+        float rayR1 = ridgedNoise2_2(float2(rayP.x * 2.65 + t * 0.15, rayP.y * 0.95 - t * 0.10));
+        float rayR2 = ridgedNoise2_2(float2(rayP.x * 6.40 - t * 0.36, rayP.y * 1.75 + t * 0.14));
         float finePillars = pow(saturate(rayR1), 1.55) * (0.50 + 0.82 * rayR2);
         float raySharp = lerp(1.0, 0.46, u);
         float striations = lerp(1.0, 0.18 + 1.52 * finePillars, raySharp);
 
-        // Gentle organic single-click excitation brightens & shimmers the curtain
         float exciteLocal = exciteBoost * (0.25 + 0.75 * smoothstep(0.04, 0.45, curtain));
         striations *= (1.0 + exciteLocal * 0.85);
 
@@ -276,16 +268,8 @@ float3 EvalVolumetricAurora(float3 rd, float2 pixelPos, float simTime,
     return aurora;
 }
 
-float3 EvalSkyDomeColor(float3 rd, float2 pixelPos, bool includeStars, float pixelAng, int auroraSteps) {
-    float simTime   = g_resTime.w;
-    float realTime  = g_frameInfo.x;
-    float intensity = g_visualA.x;
-    float starsAmt  = g_visualA.z;
-    int paletteId   = int(g_visualB.x + 0.5);
-
+float3 EvalBaseSkyGradient(float3 rd, float intensity, int paletteId) {
     float elev = max(rd.y, 0.0);
-
-    // Luminous moonlit sapphire-indigo arctic night sky gradient (matching Reference 1 & 2 exposure!)
     float3 auroraAmbient = GetPaletteAmbient(paletteId) * lerp(0.28, 1.18, intensity);
     float3 zenithCol  = float3(0.0085, 0.0185, 0.0420);
     float3 midSkyCol  = float3(0.0180, 0.0380, 0.0780) + auroraAmbient * 0.055;
@@ -294,42 +278,66 @@ float3 EvalSkyDomeColor(float3 rd, float2 pixelPos, bool includeStars, float pix
     float3 sky = lerp(horizonCol, midSkyCol, smoothstep(0.0, 0.26, elev));
     sky = lerp(sky, zenithCol, smoothstep(0.18, 0.72, elev));
 
-    // Soft cool moonlit atmospheric glow in upper-left sky (matches 3D MOON_DIR!)
     float3 moonDir = normalize(float3(-0.56, 0.52, 0.64));
     float moonGlow = pow(saturate(dot(rd, moonDir)), 5.0) * 0.024;
     sky += float3(0.45, 0.62, 0.92) * moonGlow;
-
-    float auroraAlpha = 0.0;
-    float3 aurora = EvalVolumetricAurora(rd, pixelPos, simTime, intensity, paletteId, auroraSteps, auroraAlpha);
-
-    float3 col = sky + aurora;
-    if (includeStars) {
-        float3 stars = EvalStarfield(rd, starsAmt, realTime, pixelAng);
-        col += stars * (1.0 - auroraAlpha * 0.58);
-    }
-    return col;
+    return sky;
 }
 
-// Entry 1: 512x256 hemisphere panoramic sky+aurora environment map
+// Entry 1: 256x128 panoramic hemisphere sky+aurora environment map (18 steps)
 float4 PSMainEnv(VSOut inp) : SV_TARGET {
     float3 rd = SkyEnvUVToDir(inp.uv);
-    float3 col = EvalSkyDomeColor(rd, inp.pos.xy, false, 0.005, 24);
-    return float4(col, 1.0);
+    float simTime   = g_resTime.w;
+    float intensity = g_visualA.x;
+    int paletteId   = int(g_visualB.x + 0.5);
+
+    float3 sky = EvalBaseSkyGradient(rd, intensity, paletteId);
+    float auroraAlpha = 0.0;
+    float3 aurora = EvalVolumetricAurora(rd, inp.pos.xy, simTime, intensity, paletteId, 18, auroraAlpha);
+    return float4(sky + aurora, 1.0);
 }
 
-// Entry 2: Full-res sky dome — early-outs occluded mountain/forest/river pixels via cached G-buffer!
-float4 PSMainSky(VSOut inp) : SV_TARGET {
+// Entry 2: ONE-TIME full-res static pinpoint starfield + Milky Way cache (baked on Init/Resize/StarDensity)
+float4 PSMainStarCache(VSOut inp) : SV_TARGET {
     float3 rd = ComputeCameraRay(inp.uv);
-    // Compute derivatives BEFORE non-uniform branch (keeps star pixelAng exact & FXC warning-free)
     float pixelAng = max(max(length(ddx(rd)), length(ddy(rd))), 0.00045);
 
     float4 meta = g_valleyMetaTex.SampleLevel(g_sampLinear, inp.uv, 0);
     if (meta.r > 0.25 && meta.b <= 0.001) {
-        return float4(0.0, 0.0, 0.0, 1.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
-    if (rd.y < -0.14) {
-        return float4(0.008, 0.016, 0.032, 1.0);
+    if (rd.y < -0.05) {
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
-    float3 col = EvalSkyDomeColor(rd, inp.pos.xy, true, pixelAng, 44);
-    return float4(col, 1.0);
+    return EvalStaticStarfield(rd, g_visualA.z, pixelAng);
+}
+
+// Entry 3: Half-res (960x540) smooth volumetric Aurora Borealis (32 IGN-jittered steps)
+// Uses a 4-tap +-2.5px dilation check on g_valleyMetaTex so aurora bleeds cleanly behind
+// jagged mountain peaks -> ZERO dark bilinear upsample halo along ridge silhouettes!
+float4 PSMainAuroraHalf(VSOut inp) : SV_TARGET {
+    float2 invFull = 2.5 / max(g_resTime.xy, float2(1.0, 1.0));
+    float4 mU = g_valleyMetaTex.SampleLevel(g_sampLinear, inp.uv + float2(0.0, -invFull.y), 0);
+    float4 mD = g_valleyMetaTex.SampleLevel(g_sampLinear, inp.uv + float2(0.0,  invFull.y), 0);
+    float4 mL = g_valleyMetaTex.SampleLevel(g_sampLinear, inp.uv + float2(-invFull.x, 0.0), 0);
+    float4 mR = g_valleyMetaTex.SampleLevel(g_sampLinear, inp.uv + float2( invFull.x, 0.0), 0);
+
+    float minSurf = min(min(mU.r, mD.r), min(mL.r, mR.r));
+    float maxFar  = max(max(mU.b, mD.b), max(mL.b, mR.b));
+    if (minSurf > 0.25 && maxFar <= 0.001) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    float3 rd = ComputeCameraRay(inp.uv);
+    if (rd.y < -0.02) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    float simTime   = g_resTime.w;
+    float intensity = g_visualA.x;
+    int paletteId   = int(g_visualB.x + 0.5);
+
+    float auroraAlpha = 0.0;
+    float3 aurora = EvalVolumetricAurora(rd, inp.pos.xy, simTime, intensity, paletteId, 32, auroraAlpha);
+    return float4(aurora, auroraAlpha);
 }

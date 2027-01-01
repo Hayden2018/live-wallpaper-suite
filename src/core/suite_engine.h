@@ -64,6 +64,16 @@ public:
     // one shared D3D11 device, rendering multiple frames per scene cleanly.
     static bool RunSwitchAllSelfTest(uint32_t width, uint32_t height, const std::wstring& exeDir);
 
+    // Hardware D3D11_QUERY_TIMESTAMP GPU frametime benchmark across all compiled scenes
+    // (or a single scene when filterSingle is true). Logs & prints formatted ms table.
+    static bool RunGpuBenchAll(uint32_t width, uint32_t height,
+                               const std::wstring& exeDir,
+                               int warmupFrames = 15,
+                               int measureFrames = 60,
+                               bool filterSingle = false,
+                               SceneId filterScene = SceneId::LakesideCampfire,
+                               const std::vector<std::wstring>& extraArgs = {});
+
 private:
     bool CreateDevice();
     bool CreateSwapChainAndBackBuffer();

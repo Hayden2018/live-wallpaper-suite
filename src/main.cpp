@@ -69,6 +69,9 @@ struct AppConfig {
     bool soundForceOff = false;
     bool enableLogFile = false;
     bool testSwitchAll = false;
+    bool benchAllGpu = false;
+    bool benchSingleScene = false;
+    SceneId benchSceneId = SceneId::LakesideCampfire;
     PreviewJob preview;
     std::vector<std::wstring> extraArgs;
 };
@@ -320,6 +323,16 @@ AppConfig ParseCommandLine() {
         else if (arg == L"--sound=off") cfg.soundForceOff = true;
         else if (arg == L"--log") cfg.enableLogFile = true;
         else if (arg == L"--test-switch-all") cfg.testSwitchAll = true;
+        else if (arg == L"--bench-all-gpu") cfg.benchAllGpu = true;
+        else if (arg.rfind(L"--bench-scene=", 0) == 0) {
+            std::string sk = WideToUtf8(arg.substr(14));
+            SceneId parsed = cfg.activeScene;
+            if (ParseSceneIdKey(sk, parsed)) {
+                cfg.benchAllGpu = true;
+                cfg.benchSingleScene = true;
+                cfg.benchSceneId = parsed;
+            }
+        }
         else if (arg.rfind(L"--scene=", 0) == 0) {
             std::string sk = WideToUtf8(arg.substr(8));
             SceneId parsed = cfg.activeScene;
@@ -827,6 +840,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     if (config.testSwitchAll) {
         bool ok = SuiteEngine::RunSwitchAllSelfTest(1280, 720, exeDir);
+        if (didComInit) CoUninitialize();
+        return ok ? 0 : 1;
+    }
+
+    if (config.benchAllGpu) {
+        bool ok = SuiteEngine::RunGpuBenchAll(
+            1920, 1080, exeDir, 15, 60,
+            config.benchSingleScene, config.benchSceneId, config.extraArgs);
         if (didComInit) CoUninitialize();
         return ok ? 0 : 1;
     }

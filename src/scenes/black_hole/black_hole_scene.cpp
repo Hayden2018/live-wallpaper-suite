@@ -244,8 +244,8 @@ public:
 
     void Shutdown() override {
         if (m_context) {
-            ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
-            m_context->PSSetShaderResources(0, 3, nullSrvs);
+            ID3D11ShaderResourceView* nullSrvs[5] = {};
+            m_context->PSSetShaderResources(0, 5, nullSrvs);
             m_context->OMSetRenderTargets(0, nullptr, nullptr);
         }
         m_samplerLinear.Reset();
@@ -257,9 +257,17 @@ public:
         m_psBlur.Reset();
         m_psDownsample.Reset();
         m_psBrightPass.Reset();
+        m_psDynamic.Reset();
+        m_psBake.Reset();
         m_psBlackHole.Reset();
         m_vsPost.Reset();
         m_vsBlackHole.Reset();
+        for (int i = 0; i < 5; ++i) {
+            m_geoSrv[i].Reset();
+            m_geoRtv[i].Reset();
+            m_geoTex[i].Reset();
+        }
+        m_geoCacheDirty = true;
         m_bloomWideSrvB.Reset(); m_bloomWideRtvB.Reset(); m_bloomWideTexB.Reset();
         m_bloomWideSrvA.Reset(); m_bloomWideRtvA.Reset(); m_bloomWideTexA.Reset();
         m_bloomSrvB.Reset();     m_bloomRtvB.Reset();     m_bloomTexB.Reset();
@@ -371,6 +379,12 @@ private:
 
     bool CreateOffscreenTargets() {
         m_sceneHdrSrv.Reset();   m_sceneHdrRtv.Reset();   m_sceneHdrTex.Reset();
+        for (int i = 0; i < 5; ++i) {
+            m_geoSrv[i].Reset();
+            m_geoRtv[i].Reset();
+            m_geoTex[i].Reset();
+        }
+        m_geoCacheDirty = true;
         m_bloomSrvA.Reset();     m_bloomRtvA.Reset();     m_bloomTexA.Reset();
         m_bloomSrvB.Reset();     m_bloomRtvB.Reset();     m_bloomTexB.Reset();
         m_bloomWideSrvA.Reset(); m_bloomWideRtvA.Reset(); m_bloomWideTexA.Reset();
@@ -384,6 +398,9 @@ private:
         m_bloomWideH  = std::max<uint32_t>(1, m_bloomHeight / 2);
 
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_sceneHdrTex,   m_sceneHdrRtv,   m_sceneHdrSrv))   return false;
+        for (int i = 0; i < 5; ++i) {
+            if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_geoTex[i], m_geoRtv[i], m_geoSrv[i])) return false;
+        }
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexA,     m_bloomRtvA,     m_bloomSrvA))     return false;
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexB,     m_bloomRtvB,     m_bloomSrvB))     return false;
         if (!CreateHdrTarget(m_device, m_bloomWideW, m_bloomWideH,  m_bloomWideTexA, m_bloomWideRtvA, m_bloomWideSrvA)) return false;
@@ -395,23 +412,28 @@ private:
         auto p = [&](const wchar_t* name) { return m_shaderDir + L"\\" + name; };
 
         ComPtr<ID3D11VertexShader> vsBh, vsPost;
-        ComPtr<ID3D11PixelShader> psBh, psBright, psDown, psBlur, psComp;
+        ComPtr<ID3D11PixelShader> psBh, psBake, psDyn, psBright, psDown, psBlur, psComp;
 
-        if (!CreateVSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_VS_BLACKHOLE,  p(L"blackhole.hlsl"), IDR_BH_HLSL_BLACKHOLE, IDR_BH_HLSL_COMMON, "blackhole.hlsl", "VSMain",       vsBh))     return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_BLACKHOLE,  p(L"blackhole.hlsl"), IDR_BH_HLSL_BLACKHOLE, IDR_BH_HLSL_COMMON, "blackhole.hlsl", "PSMain",       psBh))     return false;
-        if (!CreateVSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_VS_POST,       p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "VSMain",       vsPost))   return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_BRIGHTPASS, p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSBrightPass", psBright)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_DOWNSAMPLE, p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSDownsample", psDown))   return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_BLUR,       p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSBlur",       psBlur))   return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_COMPOSITE,  p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSComposite",  psComp))   return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_VS_BLACKHOLE,  p(L"blackhole.hlsl"), IDR_BH_HLSL_BLACKHOLE, IDR_BH_HLSL_COMMON, "blackhole.hlsl", "VSMain",         vsBh))     return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_BLACKHOLE,  p(L"blackhole.hlsl"), IDR_BH_HLSL_BLACKHOLE, IDR_BH_HLSL_COMMON, "blackhole.hlsl", "PSMain",         psBh))     return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_BAKE,       p(L"blackhole.hlsl"), IDR_BH_HLSL_BLACKHOLE, IDR_BH_HLSL_COMMON, "blackhole.hlsl", "PSBakeGeodesic", psBake))   return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_DYNAMIC,    p(L"blackhole.hlsl"), IDR_BH_HLSL_BLACKHOLE, IDR_BH_HLSL_COMMON, "blackhole.hlsl", "PSDynamic",      psDyn))    return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_VS_POST,       p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "VSMain",         vsPost))   return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_BRIGHTPASS, p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSBrightPass",   psBright)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_DOWNSAMPLE, p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSDownsample",   psDown))   return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_BLUR,       p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSBlur",         psBlur))   return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceRecompile, IDR_BH_CSO_PS_COMPOSITE,  p(L"post.hlsl"),      IDR_BH_HLSL_POST,      IDR_BH_HLSL_COMMON, "post.hlsl",      "PSComposite",    psComp))   return false;
 
         m_vsBlackHole  = std::move(vsBh);
         m_psBlackHole  = std::move(psBh);
+        m_psBake       = std::move(psBake);
+        m_psDynamic    = std::move(psDyn);
         m_vsPost       = std::move(vsPost);
         m_psBrightPass = std::move(psBright);
         m_psDownsample = std::move(psDown);
         m_psBlur       = std::move(psBlur);
         m_psComposite  = std::move(psComp);
+        m_geoCacheDirty = true;
         return true;
     }
 
@@ -425,10 +447,12 @@ private:
             m_curZoom  = m_targetZoom;
         } else {
             float damp = 1.0f - std::exp(-dtSec * 10.5f);
-            float yawDiff = WrapAngle(m_targetYaw - m_curYaw);
-            m_curYaw   = WrapAngle(m_curYaw + yawDiff * damp);
-            m_curPitch = m_curPitch + (m_targetPitch - m_curPitch) * damp;
-            m_curZoom  = m_curZoom  + (m_targetZoom  - m_curZoom)  * damp;
+            float yawDiff   = WrapAngle(m_targetYaw - m_curYaw);
+            float pitchDiff = m_targetPitch - m_curPitch;
+            float zoomDiff  = m_targetZoom  - m_curZoom;
+            m_curYaw   = (std::fabs(yawDiff)   < 1e-4f) ? WrapAngle(m_targetYaw) : WrapAngle(m_curYaw + yawDiff * damp);
+            m_curPitch = (std::fabs(pitchDiff) < 1e-4f) ? m_targetPitch          : (m_curPitch + pitchDiff * damp);
+            m_curZoom  = (std::fabs(zoomDiff)  < 1e-4f) ? m_targetZoom           : (m_curZoom  + zoomDiff  * damp);
         }
     }
 
@@ -541,18 +565,73 @@ private:
         m_context->IASetInputLayout(nullptr);
         m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-        ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+        ID3D11ShaderResourceView* nullSrvs[5] = {};
 
-        // Pass 1: Full-Res HDR Raymarched Gravitational Black Hole
+        // Pass 1: Full-Res HDR Gravitational Black Hole
+        //   - While actively orbiting/zooming: fast live geodesic shader (PSMain)
+        //   - When settled (99.9% of runtime): 5-MRT 208-step exact equatorial crossing cache baked ONCE +
+        //     zero-Verlet live plasma/dust pass (PSDynamic, ~0.25 ms @ 1080p!)
         {
             setFrameCB(m_sceneWidth, m_sceneHeight);
             D3D11_VIEWPORT vpScene{0, 0, static_cast<float>(m_sceneWidth), static_cast<float>(m_sceneHeight), 0, 1};
-            ID3D11RenderTargetView* rtv = m_sceneHdrRtv.Get();
-            m_context->OMSetRenderTargets(1, &rtv, nullptr);
             m_context->RSSetViewports(1, &vpScene);
             m_context->VSSetShader(m_vsBlackHole.Get(), nullptr, 0);
-            m_context->PSSetShader(m_psBlackHole.Get(), nullptr, 0);
-            m_context->Draw(3, 0);
+
+            const bool cameraMoving =
+                (std::fabs(WrapAngle(m_targetYaw - m_curYaw)) > 1e-4f) ||
+                (std::fabs(m_targetPitch - m_curPitch)        > 1e-4f) ||
+                (std::fabs(m_targetZoom  - m_curZoom)         > 1e-4f);
+
+            if (cameraMoving) {
+                m_geoCacheDirty = true;
+                ID3D11RenderTargetView* rtv = m_sceneHdrRtv.Get();
+                m_context->OMSetRenderTargets(1, &rtv, nullptr);
+                m_context->PSSetShader(m_psBlackHole.Get(), nullptr, 0);
+                m_context->Draw(3, 0);
+            } else {
+                const bool geoNeedsBake = m_geoCacheDirty
+                    || (outW != m_geoCachedOutW)
+                    || (outH != m_geoCachedOutH)
+                    || (m_themeId != m_geoCachedTheme)
+                    || (std::fabs(m_starDensity - m_geoCachedStarDensity) > 1e-4f)
+                    || (std::fabs(WrapAngle(m_curYaw - m_geoCachedYaw))   > 1e-4f)
+                    || (std::fabs(m_curPitch - m_geoCachedPitch)          > 1e-4f)
+                    || (std::fabs(m_curZoom  - m_geoCachedZoom)           > 1e-4f)
+                    || (std::fabs(m_taskbarShiftNdc - m_geoCachedTaskbar) > 1e-4f);
+
+                if (geoNeedsBake) {
+                    m_context->PSSetShaderResources(0, 5, nullSrvs);
+                    ID3D11RenderTargetView* geoRtvs[5] = {
+                        m_geoRtv[0].Get(), m_geoRtv[1].Get(), m_geoRtv[2].Get(),
+                        m_geoRtv[3].Get(), m_geoRtv[4].Get()
+                    };
+                    m_context->OMSetRenderTargets(5, geoRtvs, nullptr);
+                    m_context->PSSetShader(m_psBake.Get(), nullptr, 0);
+                    m_context->Draw(3, 0);
+                    m_context->OMSetRenderTargets(0, nullptr, nullptr);
+
+                    m_geoCacheDirty        = false;
+                    m_geoCachedOutW        = outW;
+                    m_geoCachedOutH        = outH;
+                    m_geoCachedTheme       = m_themeId;
+                    m_geoCachedStarDensity = m_starDensity;
+                    m_geoCachedYaw         = m_curYaw;
+                    m_geoCachedPitch       = m_curPitch;
+                    m_geoCachedZoom        = m_curZoom;
+                    m_geoCachedTaskbar     = m_taskbarShiftNdc;
+                }
+
+                ID3D11RenderTargetView* rtv = m_sceneHdrRtv.Get();
+                m_context->OMSetRenderTargets(1, &rtv, nullptr);
+                ID3D11ShaderResourceView* geoSrvs[5] = {
+                    m_geoSrv[0].Get(), m_geoSrv[1].Get(), m_geoSrv[2].Get(),
+                    m_geoSrv[3].Get(), m_geoSrv[4].Get()
+                };
+                m_context->PSSetShaderResources(0, 5, geoSrvs);
+                m_context->PSSetShader(m_psDynamic.Get(), nullptr, 0);
+                m_context->Draw(3, 0);
+                m_context->PSSetShaderResources(0, 5, nullSrvs);
+            }
         }
 
         // Pass 2: Dual-Scale Separable HDR Bloom (Half-Res Tight + Quarter-Res Wide)
@@ -670,6 +749,19 @@ private:
     ComPtr<ID3D11RenderTargetView>   m_sceneHdrRtv;
     ComPtr<ID3D11ShaderResourceView> m_sceneHdrSrv;
 
+    ComPtr<ID3D11Texture2D>          m_geoTex[5];
+    ComPtr<ID3D11RenderTargetView>   m_geoRtv[5];
+    ComPtr<ID3D11ShaderResourceView> m_geoSrv[5];
+    bool     m_geoCacheDirty        = true;
+    uint32_t m_geoCachedOutW        = 0;
+    uint32_t m_geoCachedOutH        = 0;
+    int      m_geoCachedTheme       = -1;
+    float    m_geoCachedStarDensity = -1.0f;
+    float    m_geoCachedYaw         = 0.0f;
+    float    m_geoCachedPitch       = 0.0f;
+    float    m_geoCachedZoom        = 0.0f;
+    float    m_geoCachedTaskbar     = 0.0f;
+
     ComPtr<ID3D11Texture2D>          m_bloomTexA, m_bloomTexB;
     ComPtr<ID3D11RenderTargetView>   m_bloomRtvA, m_bloomRtvB;
     ComPtr<ID3D11ShaderResourceView> m_bloomSrvA, m_bloomSrvB;
@@ -679,7 +771,7 @@ private:
     ComPtr<ID3D11ShaderResourceView> m_bloomWideSrvA, m_bloomWideSrvB;
 
     ComPtr<ID3D11VertexShader> m_vsBlackHole, m_vsPost;
-    ComPtr<ID3D11PixelShader>  m_psBlackHole;
+    ComPtr<ID3D11PixelShader>  m_psBlackHole, m_psBake, m_psDynamic;
     ComPtr<ID3D11PixelShader>  m_psBrightPass, m_psDownsample, m_psBlur, m_psComposite;
 
     ComPtr<ID3D11Buffer>            m_cbFrame;

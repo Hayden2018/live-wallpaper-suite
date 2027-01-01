@@ -33,8 +33,8 @@ namespace suite {
 namespace {
 
 constexpr size_t   AURORA_MAX_EXCITES = 4;
-constexpr uint32_t AURORA_SKY_ENV_W   = 512;
-constexpr uint32_t AURORA_SKY_ENV_H   = 256;
+constexpr uint32_t AURORA_SKY_ENV_W   = 256;
+constexpr uint32_t AURORA_SKY_ENV_H   = 128;
 
 struct alignas(16) AuroraFrameCB {
     float resTime[4];    // x=width, y=height, z=aspect, w=simTime
@@ -156,6 +156,7 @@ public:
         m_shaderDir = ctx.shaderDir;
         m_simTime = 18.0;
         m_valleyCacheDirty = true;
+        m_starCacheDirty = true;
         ResetExcites();
 
         if (!m_device || !m_context) return false;
@@ -174,7 +175,10 @@ public:
         m_taskbarOffsetFrac = clampedTb;
 
         if (width == m_width && height == m_height && m_valleyBaseTex) {
-            if (tbChanged) m_valleyCacheDirty = true;
+            if (tbChanged) {
+                m_valleyCacheDirty = true;
+                m_starCacheDirty = true;
+            }
             return true;
         }
         m_width = width;
@@ -187,9 +191,13 @@ public:
     }
 
     void ApplyParams(const SceneParams& params, bool /*audioSystemPaused*/) override {
+        float newStars = Clamp01(params.Get("StarDensity", 0.70f));
+        if (std::fabs(newStars - m_starDensity) > 1e-4f) {
+            m_starCacheDirty = true;
+        }
         m_auroraIntensity = Clamp01(params.Get("AuroraIntensity", 0.74f));
         m_auroraSpeed     = Clamp01(params.Get("AuroraSpeed", 0.50f));
-        m_starDensity     = Clamp01(params.Get("StarDensity", 0.70f));
+        m_starDensity     = newStars;
         m_valleyMist      = Clamp01(params.Get("ValleyMist", 0.45f));
         m_palette         = std::clamp(params.GetInt("Palette", 0), 0, 2);
     }
@@ -263,7 +271,7 @@ public:
             }
         };
 
-        ID3D11ShaderResourceView* nullSrvs[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+        ID3D11ShaderResourceView* nullSrvs[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
         ID3D11RenderTargetView* nullRtvs[3] = {nullptr, nullptr, nullptr};
         ID3D11Buffer* cbs[1] = {m_cbFrame.Get()};
         ID3D11SamplerState* samps[1] = {m_samplerLinear.Get()};
@@ -279,13 +287,13 @@ public:
 
         D3D11_VIEWPORT vpEnv{0.0f, 0.0f, static_cast<float>(AURORA_SKY_ENV_W), static_cast<float>(AURORA_SKY_ENV_H), 0.0f, 1.0f};
         D3D11_VIEWPORT vpScene{0.0f, 0.0f, static_cast<float>(m_sceneWidth), static_cast<float>(m_sceneHeight), 0.0f, 1.0f};
-        D3D11_VIEWPORT vpBloom{0.0f, 0.0f, static_cast<float>(m_bloomWidth), static_cast<float>(m_bloomHeight), 0.0f, 1.0f};
+        D3D11_VIEWPORT vpHalf{0.0f, 0.0f, static_cast<float>(m_bloomWidth), static_cast<float>(m_bloomHeight), 0.0f, 1.0f};
         D3D11_VIEWPORT vpOut{0.0f, 0.0f, static_cast<float>(outW), static_cast<float>(outH), 0.0f, 1.0f};
 
         uploadCB(0.0f, 0.0f);
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
+        m_context->PSSetShaderResources(0, 6, nullSrvs);
 
-        // Pass 0 (ONE-TIME CACHE BAKE): 3-MRT static 3D glacial valley + spruce forest + river geometry
+        // Pass 0a (ONE-TIME CACHE BAKE): 3-MRT static 3D glacial valley + spruce forest + river geometry
         if (m_valleyCacheDirty) {
             m_context->RSSetViewports(1, &vpScene);
             ID3D11RenderTargetView* rtvBake[3] = {m_valleyBaseRtv.Get(), m_valleyBounceRtv.Get(), m_valleyMetaRtv.Get()};
@@ -294,39 +302,55 @@ public:
             m_context->Draw(3, 0);
             m_context->OMSetRenderTargets(3, nullRtvs, nullptr);
             m_valleyCacheDirty = false;
+            m_starCacheDirty = true;
         }
 
-        // Pass 1a: 512x256 panoramic sky+aurora envmap
+        // Pass 0b (ONE-TIME STARFIELD CACHE): Full-res native pinpoint stars + Milky Way
+        if (m_starCacheDirty) {
+            m_context->RSSetViewports(1, &vpScene);
+            ID3D11RenderTargetView* rtvStar[1] = {m_starCacheRtv.Get()};
+            m_context->OMSetRenderTargets(1, rtvStar, nullptr);
+            ID3D11ShaderResourceView* srvMeta[1] = {m_valleyMetaSrv.Get()};
+            m_context->PSSetShaderResources(0, 1, srvMeta);
+            m_context->PSSetShader(m_psStarCache.Get(), nullptr, 0);
+            m_context->Draw(3, 0);
+            m_context->PSSetShaderResources(0, 6, nullSrvs);
+            m_starCacheDirty = false;
+        }
+
+        // Pass 1a: 256x128 panoramic sky+aurora envmap (18 steps -> live snow/tree bounce & river refl)
         m_context->RSSetViewports(1, &vpEnv);
         ID3D11RenderTargetView* rtvEnv[1] = {m_skyEnvRtv.Get()};
         m_context->OMSetRenderTargets(1, rtvEnv, nullptr);
         m_context->PSSetShader(m_psSkyEnv.Get(), nullptr, 0);
         m_context->Draw(3, 0);
 
-        // Pass 1b: Full-res night sky + stars + volumetric aurora (occluded pixels early-out via m_valleyMetaSrv)
-        m_context->RSSetViewports(1, &vpScene);
-        ID3D11RenderTargetView* rtvSky[1] = {m_skyHdrRtv.Get()};
-        m_context->OMSetRenderTargets(1, rtvSky, nullptr);
+        // Pass 1b: Half-res (960x540) smooth volumetric aurora (32 steps, 2px ridge-bleed early-out)
+        m_context->RSSetViewports(1, &vpHalf);
+        ID3D11RenderTargetView* rtvAurora[1] = {m_auroraHalfRtv.Get()};
+        m_context->OMSetRenderTargets(1, rtvAurora, nullptr);
         ID3D11ShaderResourceView* srvMeta[1] = {m_valleyMetaSrv.Get()};
         m_context->PSSetShaderResources(0, 1, srvMeta);
-        m_context->PSSetShader(m_psAuroraSky.Get(), nullptr, 0);
+        m_context->PSSetShader(m_psAuroraHalf.Get(), nullptr, 0);
         m_context->Draw(3, 0);
 
-        // Pass 2: Dynamic Valley Composite (live aurora bounce + animated S-curve river + drifting mist)
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
+        // Pass 2: Dynamic Valley Composite (native crisp stars + bilinear aurora + live bounce + river + 3-step mist)
+        m_context->PSSetShaderResources(0, 6, nullSrvs);
+        m_context->RSSetViewports(1, &vpScene);
         ID3D11RenderTargetView* rtvScene[1] = {m_sceneHdrRtv.Get()};
         m_context->OMSetRenderTargets(1, rtvScene, nullptr);
-        ID3D11ShaderResourceView* srvsDyn[5] = {
-            m_skyHdrSrv.Get(), m_skyEnvSrv.Get(),
-            m_valleyBaseSrv.Get(), m_valleyBounceSrv.Get(), m_valleyMetaSrv.Get()
+        ID3D11ShaderResourceView* srvsDyn[6] = {
+            m_starCacheSrv.Get(), m_skyEnvSrv.Get(),
+            m_valleyBaseSrv.Get(), m_valleyBounceSrv.Get(), m_valleyMetaSrv.Get(),
+            m_auroraHalfSrv.Get()
         };
-        m_context->PSSetShaderResources(0, 5, srvsDyn);
+        m_context->PSSetShaderResources(0, 6, srvsDyn);
         m_context->PSSetShader(m_psValleyDyn.Get(), nullptr, 0);
         m_context->Draw(3, 0);
 
         // Pass 3: Half-res HDR Bright-Pass
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
-        m_context->RSSetViewports(1, &vpBloom);
+        m_context->PSSetShaderResources(0, 6, nullSrvs);
+        m_context->RSSetViewports(1, &vpHalf);
         ID3D11RenderTargetView* rtvBloomA[1] = {m_bloomRtvA.Get()};
         m_context->OMSetRenderTargets(1, rtvBloomA, nullptr);
         ID3D11ShaderResourceView* srvScene[1] = {m_sceneHdrSrv.Get()};
@@ -334,7 +358,7 @@ public:
         m_context->PSSetShader(m_psBrightPass.Get(), nullptr, 0);
         m_context->Draw(3, 0);
 
-        // Pass 4a-d: Dual-stage separable 9-tap Gaussian bloom
+        // Pass 4a-b: Wide separable 9-tap Gaussian bloom (single lean H+V pass at half-res)
         const float invBW = 1.0f / static_cast<float>(std::max<uint32_t>(1, m_bloomWidth));
         const float invBH = 1.0f / static_cast<float>(std::max<uint32_t>(1, m_bloomHeight));
         ID3D11RenderTargetView* rtvBloomB[1] = {m_bloomRtvB.Get()};
@@ -343,32 +367,20 @@ public:
 
         m_context->PSSetShader(m_psBlur.Get(), nullptr, 0);
 
-        uploadCB(invBW * 1.45f, 0.0f);
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
+        uploadCB(invBW * 2.15f, 0.0f);
+        m_context->PSSetShaderResources(0, 6, nullSrvs);
         m_context->OMSetRenderTargets(1, rtvBloomB, nullptr);
         m_context->PSSetShaderResources(0, 1, srvBloomA);
         m_context->Draw(3, 0);
 
-        uploadCB(0.0f, invBH * 1.45f);
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
-        m_context->OMSetRenderTargets(1, rtvBloomA, nullptr);
-        m_context->PSSetShaderResources(0, 1, srvBloomB);
-        m_context->Draw(3, 0);
-
-        uploadCB(invBW * 2.85f, 0.0f);
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
-        m_context->OMSetRenderTargets(1, rtvBloomB, nullptr);
-        m_context->PSSetShaderResources(0, 1, srvBloomA);
-        m_context->Draw(3, 0);
-
-        uploadCB(0.0f, invBH * 2.85f);
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
+        uploadCB(0.0f, invBH * 2.15f);
+        m_context->PSSetShaderResources(0, 6, nullSrvs);
         m_context->OMSetRenderTargets(1, rtvBloomA, nullptr);
         m_context->PSSetShaderResources(0, 1, srvBloomB);
         m_context->Draw(3, 0);
 
         // Pass 5: Final ACES Filmic Composite + IGN Dither -> backBufferRtv
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
+        m_context->PSSetShaderResources(0, 6, nullSrvs);
         m_context->RSSetViewports(1, &vpOut);
         ID3D11RenderTargetView* rtvOut[1] = {backBufferRtv};
         m_context->OMSetRenderTargets(1, rtvOut, nullptr);
@@ -377,7 +389,7 @@ public:
         m_context->PSSetShader(m_psComposite.Get(), nullptr, 0);
         m_context->Draw(3, 0);
 
-        m_context->PSSetShaderResources(0, 5, nullSrvs);
+        m_context->PSSetShaderResources(0, 6, nullSrvs);
     }
 
     void OnDesktopInput(const DesktopInputEvent& ev, SceneParams& /*params*/, bool& /*outParamsDirty*/) override {
@@ -406,8 +418,8 @@ public:
 
     void Shutdown() override {
         if (m_context) {
-            ID3D11ShaderResourceView* nullSrvs[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
-            m_context->PSSetShaderResources(0, 5, nullSrvs);
+            ID3D11ShaderResourceView* nullSrvs[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+            m_context->PSSetShaderResources(0, 6, nullSrvs);
             m_context->OMSetRenderTargets(0, nullptr, nullptr);
         }
         m_samplerLinear.Reset();
@@ -419,7 +431,8 @@ public:
         m_psBrightPass.Reset();
         m_psValleyDyn.Reset();
         m_psValleyBake.Reset();
-        m_psAuroraSky.Reset();
+        m_psAuroraHalf.Reset();
+        m_psStarCache.Reset();
         m_psSkyEnv.Reset();
         m_vsFullscreen.Reset();
         m_valleyMetaSrv.Reset();   m_valleyMetaRtv.Reset();   m_valleyMetaTex.Reset();
@@ -428,7 +441,8 @@ public:
         m_bloomSrvB.Reset();       m_bloomRtvB.Reset();       m_bloomTexB.Reset();
         m_bloomSrvA.Reset();       m_bloomRtvA.Reset();       m_bloomTexA.Reset();
         m_sceneHdrSrv.Reset();     m_sceneHdrRtv.Reset();     m_sceneHdrTex.Reset();
-        m_skyHdrSrv.Reset();       m_skyHdrRtv.Reset();       m_skyHdrTex.Reset();
+        m_auroraHalfSrv.Reset();   m_auroraHalfRtv.Reset();   m_auroraHalfTex.Reset();
+        m_starCacheSrv.Reset();    m_starCacheRtv.Reset();    m_starCacheTex.Reset();
         m_skyEnvSrv.Reset();       m_skyEnvRtv.Reset();       m_skyEnvTex.Reset();
         m_context = nullptr;
         m_device = nullptr;
@@ -494,7 +508,8 @@ private:
         m_valleyBounceSrv.Reset(); m_valleyBounceRtv.Reset(); m_valleyBounceTex.Reset();
         m_valleyMetaSrv.Reset();   m_valleyMetaRtv.Reset();   m_valleyMetaTex.Reset();
         m_skyEnvSrv.Reset();       m_skyEnvRtv.Reset();       m_skyEnvTex.Reset();
-        m_skyHdrSrv.Reset();       m_skyHdrRtv.Reset();       m_skyHdrTex.Reset();
+        m_starCacheSrv.Reset();    m_starCacheRtv.Reset();    m_starCacheTex.Reset();
+        m_auroraHalfSrv.Reset();   m_auroraHalfRtv.Reset();   m_auroraHalfTex.Reset();
         m_sceneHdrSrv.Reset();     m_sceneHdrRtv.Reset();     m_sceneHdrTex.Reset();
         m_bloomSrvA.Reset();       m_bloomRtvA.Reset();       m_bloomTexA.Reset();
         m_bloomSrvB.Reset();       m_bloomRtvB.Reset();       m_bloomTexB.Reset();
@@ -508,12 +523,14 @@ private:
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_valleyBounceTex, m_valleyBounceRtv, m_valleyBounceSrv)) return false;
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_valleyMetaTex,   m_valleyMetaRtv,   m_valleyMetaSrv))   return false;
         if (!CreateHdrTarget(m_device, AURORA_SKY_ENV_W, AURORA_SKY_ENV_H, m_skyEnvTex, m_skyEnvRtv, m_skyEnvSrv)) return false;
-        if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_skyHdrTex, m_skyHdrRtv, m_skyHdrSrv)) return false;
+        if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_starCacheTex, m_starCacheRtv, m_starCacheSrv)) return false;
+        if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_auroraHalfTex, m_auroraHalfRtv, m_auroraHalfSrv)) return false;
         if (!CreateHdrTarget(m_device, m_sceneWidth, m_sceneHeight, m_sceneHdrTex, m_sceneHdrRtv, m_sceneHdrSrv)) return false;
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexA, m_bloomRtvA, m_bloomSrvA)) return false;
         if (!CreateHdrTarget(m_device, m_bloomWidth, m_bloomHeight, m_bloomTexB, m_bloomRtvB, m_bloomSrvB)) return false;
 
         m_valleyCacheDirty = true;
+        m_starCacheDirty = true;
         return true;
     }
 
@@ -523,26 +540,29 @@ private:
         const std::wstring postPath   = m_shaderDir + L"\\post.hlsl";
 
         ComPtr<ID3D11VertexShader> newVs;
-        ComPtr<ID3D11PixelShader> newPsEnv, newPsSky, newPsBake, newPsDyn, newPsBright, newPsBlur, newPsComp;
+        ComPtr<ID3D11PixelShader> newPsEnv, newPsStar, newPsAuroraHalf, newPsBake, newPsDyn, newPsBright, newPsBlur, newPsComp;
 
-        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_VS_FULLSCREEN, postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "VSMain",        newVs))       return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_SKY_ENV,    skyPath,    IDR_AURORA_HLSL_SKY,    IDR_AURORA_HLSL_COMMON, "aurora_sky.hlsl",   "PSMainEnv",     newPsEnv))    return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_AURORA_SKY, skyPath,    IDR_AURORA_HLSL_SKY,    IDR_AURORA_HLSL_COMMON, "aurora_sky.hlsl",   "PSMainSky",     newPsSky))    return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_VALLEY_BAKE, valleyPath, IDR_AURORA_HLSL_VALLEY, IDR_AURORA_HLSL_COMMON, "valley_scene.hlsl", "PSMainBake",    newPsBake))   return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_VALLEY_DYN,  valleyPath, IDR_AURORA_HLSL_VALLEY, IDR_AURORA_HLSL_COMMON, "valley_scene.hlsl", "PSMainDynamic", newPsDyn))    return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_BRIGHTPASS,  postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "PSBrightPass",  newPsBright)) return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_BLUR,        postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "PSBlur",        newPsBlur))   return false;
-        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_COMPOSITE,   postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "PSComposite",   newPsComp))   return false;
+        if (!CreateVSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_VS_FULLSCREEN,  postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "VSMain",           newVs))           return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_SKY_ENV,     skyPath,    IDR_AURORA_HLSL_SKY,    IDR_AURORA_HLSL_COMMON, "aurora_sky.hlsl",   "PSMainEnv",        newPsEnv))        return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_STAR_CACHE,  skyPath,    IDR_AURORA_HLSL_SKY,    IDR_AURORA_HLSL_COMMON, "aurora_sky.hlsl",   "PSMainStarCache",  newPsStar))       return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_AURORA_HALF, skyPath,    IDR_AURORA_HLSL_SKY,    IDR_AURORA_HLSL_COMMON, "aurora_sky.hlsl",   "PSMainAuroraHalf", newPsAuroraHalf)) return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_VALLEY_BAKE, valleyPath, IDR_AURORA_HLSL_VALLEY, IDR_AURORA_HLSL_COMMON, "valley_scene.hlsl", "PSMainBake",       newPsBake))       return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_VALLEY_DYN,  valleyPath, IDR_AURORA_HLSL_VALLEY, IDR_AURORA_HLSL_COMMON, "valley_scene.hlsl", "PSMainDynamic",    newPsDyn))        return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_BRIGHTPASS,  postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "PSBrightPass",     newPsBright))     return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_BLUR,        postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "PSBlur",           newPsBlur))       return false;
+        if (!CreatePSFromCsoOrHlsl(m_device, forceLiveDiskCompile, IDR_AURORA_CSO_PS_COMPOSITE,   postPath,   IDR_AURORA_HLSL_POST,   IDR_AURORA_HLSL_COMMON, "post.hlsl",         "PSComposite",      newPsComp))       return false;
 
         m_vsFullscreen = std::move(newVs);
         m_psSkyEnv     = std::move(newPsEnv);
-        m_psAuroraSky  = std::move(newPsSky);
+        m_psStarCache  = std::move(newPsStar);
+        m_psAuroraHalf = std::move(newPsAuroraHalf);
         m_psValleyBake = std::move(newPsBake);
         m_psValleyDyn  = std::move(newPsDyn);
         m_psBrightPass = std::move(newPsBright);
         m_psBlur       = std::move(newPsBlur);
         m_psComposite  = std::move(newPsComp);
         m_valleyCacheDirty = true;
+        m_starCacheDirty = true;
         return true;
     }
 
@@ -649,6 +669,7 @@ private:
     float m_renderScale = 1.0f;
     float m_taskbarOffsetFrac = 0.0f;
     bool m_valleyCacheDirty = true;
+    bool m_starCacheDirty = true;
 
     // Scene visual state
     float m_auroraIntensity = 0.74f;
@@ -674,14 +695,18 @@ private:
     ComPtr<ID3D11RenderTargetView> m_valleyMetaRtv;
     ComPtr<ID3D11ShaderResourceView> m_valleyMetaSrv;
 
-    // Dynamic HDR targets
+    // Dynamic HDR targets + full-res cached starfield + half-res smooth aurora
     ComPtr<ID3D11Texture2D> m_skyEnvTex;
     ComPtr<ID3D11RenderTargetView> m_skyEnvRtv;
     ComPtr<ID3D11ShaderResourceView> m_skyEnvSrv;
 
-    ComPtr<ID3D11Texture2D> m_skyHdrTex;
-    ComPtr<ID3D11RenderTargetView> m_skyHdrRtv;
-    ComPtr<ID3D11ShaderResourceView> m_skyHdrSrv;
+    ComPtr<ID3D11Texture2D> m_starCacheTex;
+    ComPtr<ID3D11RenderTargetView> m_starCacheRtv;
+    ComPtr<ID3D11ShaderResourceView> m_starCacheSrv;
+
+    ComPtr<ID3D11Texture2D> m_auroraHalfTex;
+    ComPtr<ID3D11RenderTargetView> m_auroraHalfRtv;
+    ComPtr<ID3D11ShaderResourceView> m_auroraHalfSrv;
 
     ComPtr<ID3D11Texture2D> m_sceneHdrTex;
     ComPtr<ID3D11RenderTargetView> m_sceneHdrRtv;
@@ -698,7 +723,8 @@ private:
     // Shaders & pipeline states
     ComPtr<ID3D11VertexShader> m_vsFullscreen;
     ComPtr<ID3D11PixelShader>  m_psSkyEnv;
-    ComPtr<ID3D11PixelShader>  m_psAuroraSky;
+    ComPtr<ID3D11PixelShader>  m_psStarCache;
+    ComPtr<ID3D11PixelShader>  m_psAuroraHalf;
     ComPtr<ID3D11PixelShader>  m_psValleyBake;
     ComPtr<ID3D11PixelShader>  m_psValleyDyn;
     ComPtr<ID3D11PixelShader>  m_psBrightPass;

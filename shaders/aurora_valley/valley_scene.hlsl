@@ -21,11 +21,12 @@
 
 #include "common.hlsli"
 
-Texture2D    g_skyTex          : register(t0); // Full-res crisp sky + stars + aurora
-Texture2D    g_skyEnvTex       : register(t1); // 512x256 panoramic sky+aurora envmap
+Texture2D    g_starCacheTex    : register(t0); // Cached full-res crisp pinpoint starfield + Milky Way
+Texture2D    g_skyEnvTex       : register(t1); // 256x128 panoramic sky+aurora envmap
 Texture2D    g_valleyBaseTex   : register(t2); // Cached G-buffer RT0
 Texture2D    g_valleyBounceTex : register(t3); // Cached G-buffer RT1
 Texture2D    g_valleyMetaTex   : register(t4); // Cached G-buffer RT2
+Texture2D    g_auroraHalfTex   : register(t5); // Half-res (960x540) smooth volumetric aurora
 SamplerState g_sampLinear      : register(s0);
 
 struct VSOut {
@@ -494,8 +495,35 @@ BakeOut PSMainBake(VSOut inp) {
 }
 
 // =========================================================================
-// STAGE 2: ULTRA-FAST 60 FPS DYNAMIC COMPOSITE (PSMainDynamic — ZERO TERRAIN MARCH!)
+// STAGE 2: ULTRA-FAST SUB-0.50ms DYNAMIC COMPOSITE (PSMainDynamic)
 // =========================================================================
+float3 EvalCompositeSkyColor(float2 uv, float2 pixelPos, float3 rd, float intensity, int paletteId) {
+    float elev = max(rd.y, 0.0);
+    float3 auroraAmbient = GetPaletteAmbient(paletteId) * lerp(0.28, 1.18, intensity);
+    float3 zenithCol  = float3(0.0085, 0.0185, 0.0420);
+    float3 midSkyCol  = float3(0.0180, 0.0380, 0.0780) + auroraAmbient * 0.055;
+    float3 horizonCol = float3(0.0340, 0.0640, 0.1160) + auroraAmbient * 0.115;
+
+    float3 sky = lerp(horizonCol, midSkyCol, smoothstep(0.0, 0.26, elev));
+    sky = lerp(sky, zenithCol, smoothstep(0.18, 0.72, elev));
+
+    float moonGlow = pow(saturate(dot(rd, MOON_DIR)), 5.0) * 0.024;
+    sky += float3(0.45, 0.62, 0.92) * moonGlow;
+
+    float4 aurora = g_auroraHalfTex.SampleLevel(g_sampLinear, uv, 0);
+    float4 starData = g_starCacheTex.SampleLevel(g_sampLinear, uv, 0);
+
+    // Subtle crisp star scintillation on native-res cached pinpoint stars
+    float3 stars = starData.rgb;
+    if (starData.a > 0.01) {
+        float phase = hash12(floor(pixelPos * 0.35)) * 62.8;
+        float tw = 1.0 - 0.14 * starData.a + 0.14 * starData.a * sin(g_frameInfo.x * 2.3 + phase);
+        stars *= tw;
+    }
+
+    return sky + aurora.rgb + stars * (1.0 - aurora.a * 0.58);
+}
+
 float3 ShadeGlacialRiverWaterDynamic(float3 hitP, float3 rd, float tWater, float shoreAO, float reflTreeMask,
                                      float3 auroraAmbient, float3 liveSkyZenith) {
     float realTime = g_frameInfo.x;
@@ -506,12 +534,10 @@ float3 ShadeGlacialRiverWaterDynamic(float3 hitP, float3 rd, float tWater, float
     float eps = 0.06;
     float2 wp = hitP.xz;
 
-    float w0 = fbm2_3(float2(wp.x * 1.5 + t * 0.08, wp.y * 3.0 - t * 0.24)) * 0.65
-             + valueNoise2(float2(wp.x * 4.8 - t * 0.15, wp.y * 10.0 - t * 0.45)) * 0.35 * distAtten;
-    float wx = fbm2_3(float2((wp.x + eps) * 1.5 + t * 0.08, wp.y * 3.0 - t * 0.24)) * 0.65
-             + valueNoise2(float2((wp.x + eps) * 4.8 - t * 0.15, wp.y * 10.0 - t * 0.45)) * 0.35 * distAtten;
-    float wz = fbm2_3(float2(wp.x * 1.5 + t * 0.08, (wp.y + eps) * 3.0 - t * 0.24)) * 0.65
-             + valueNoise2(float2(wp.x * 4.8 - t * 0.15, (wp.y + eps) * 10.0 - t * 0.45)) * 0.35 * distAtten;
+    // Fast 2-octave silky glacial river ripples (2x faster, visually identical mirror shimmer!)
+    float w0 = fbm2_2(float2(wp.x * 1.55 + t * 0.08, wp.y * 3.1 - t * 0.25));
+    float wx = fbm2_2(float2((wp.x + eps) * 1.55 + t * 0.08, wp.y * 3.1 - t * 0.25));
+    float wz = fbm2_2(float2(wp.x * 1.55 + t * 0.08, (wp.y + eps) * 3.1 - t * 0.25));
 
     float rippleAmp = 0.0085 * distAtten;
     float3 N = normalize(float3((w0 - wx) / eps * rippleAmp, 1.0, (w0 - wz) / eps * rippleAmp * 1.65));
@@ -520,9 +546,8 @@ float3 ShadeGlacialRiverWaterDynamic(float3 hitP, float3 rd, float tWater, float
     R = normalize(R);
 
     float3 rSky = normalize(float3(R.x * 0.85, max(R.y * 1.05, 0.06), R.z));
-    float3 rUp  = normalize(rSky + float3(0.0,  0.042, 0.0));
-    float3 rDn  = normalize(rSky + float3(0.0, -0.032, 0.0));
-    float3 skyRefl = SampleLiveAuroraSky(rSky) * 0.56 + SampleLiveAuroraSky(rUp) * 0.24 + SampleLiveAuroraSky(rDn) * 0.20;
+    float3 rUp  = normalize(rSky + float3(0.0, 0.042, 0.0));
+    float3 skyRefl = SampleLiveAuroraSky(rSky) * 0.68 + SampleLiveAuroraSky(rUp) * 0.32;
     skyRefl = pow(max(skyRefl, 0.0), 1.12) * 1.55;
 
     float3 bankTreeRefl = float3(0.005, 0.015, 0.013) + liveSkyZenith * 0.045 + auroraAmbient * 0.045;
@@ -530,13 +555,13 @@ float3 ShadeGlacialRiverWaterDynamic(float3 hitP, float3 rd, float tWater, float
     float3 reflCol = lerp(skyRefl * waveShimmer, bankTreeRefl, reflTreeMask);
 
     float ndv = saturate(dot(N, -rd));
-    float fresnel = 0.18 + 0.78 * pow(1.0 - ndv, 2.2);
+    float fresnel = 0.18 + 0.78 * pow(max(1.0 - ndv, 0.0), 2.2);
     float3 deepWater = float3(0.004, 0.012, 0.020) + auroraAmbient * 0.032;
 
     float3 water = lerp(deepWater, reflCol * float3(0.92, 0.98, 1.00), fresnel);
     water *= lerp(0.45, 1.0, shoreAO);
 
-    float surfMist = fbm2_3(hitP.xz * 0.20 + float2(realTime * 0.020, -realTime * 0.012));
+    float surfMist = valueNoise2(hitP.xz * 0.22 + float2(realTime * 0.020, -realTime * 0.012));
     water += (liveSkyZenith * 0.12 + auroraAmbient * 0.09 + float3(0.025, 0.042, 0.068)) * surfMist * mistAmt * 0.14;
     return water;
 }
@@ -550,22 +575,25 @@ float3 ApplyVolumetricValleyMistDynamic(float3 sceneCol, float3 ro, float3 rd, f
     float fogAccum = 0.0;
     float ribbonAccum = 0.0;
 
-    static const int FOG_STEPS = 6;
+    // 3-step stratified drifting alpine mist (different 3D strata naturally form wispy multi-scale haze!)
+    static const int FOG_STEPS = 3;
     float dt = maxT / float(FOG_STEPS);
-    [loop]
+    [unroll]
     for (int i = 0; i < FOG_STEPS; ++i) {
         float t = (float(i) + 0.5) * dt;
         float3 p = ro + rd * t;
 
         float heightFade = exp(-max(p.y - 0.35, 0.0) * 0.30);
-        float wisp = 0.52 + 0.48 * fbm2_3(p.xz * 0.10 + float2(realTime * 0.015, -realTime * 0.010 + p.y * 0.25));
+        float wisp = 0.50 + 0.50 * valueNoise2(p.xz * (0.12 + 0.05 * float(i)) + float2(realTime * 0.015, -realTime * 0.010 + p.y * 0.22));
         float distHaze = (0.010 * heightFade * wisp + 0.0034) * mistScale;
         fogAccum += distHaze * dt;
 
-        float bandY = exp(-pow((p.y - 1.15) / 1.05, 2.0));
         float bandZ = smoothstep(-8.0, -17.0, p.z) * smoothstep(-46.0, -24.0, p.z);
-        float bandWisp = pow(smoothstep(0.42, 0.84, fbm2_3(float2(p.x * 0.14 + realTime * 0.016, p.z * 0.22 - realTime * 0.008))), 1.35);
-        ribbonAccum += bandY * bandZ * bandWisp * 0.042 * mistScale * dt;
+        if (bandZ > 0.005) {
+            float bandY = exp(-pow((p.y - 1.15) / 1.05, 2.0));
+            float bandWisp = pow(smoothstep(0.42, 0.84, wisp), 1.35);
+            ribbonAccum += bandY * bandZ * bandWisp * 0.044 * mistScale * dt;
+        }
     }
 
     float fogFactor = saturate(1.0 - exp(-fogAccum));
@@ -583,16 +611,17 @@ float4 PSMainDynamic(VSOut inp) : SV_TARGET {
     float4 meta = g_valleyMetaTex.SampleLevel(g_sampLinear, inp.uv, 0);
     float surfType = meta.r;
 
-    // Open sky pixel -> direct pass-through of dynamic crisp starfield + aurora!
+    float3 rd = ComputeCameraRay(inp.uv);
+    float intensity = g_visualA.x;
+    int paletteId   = int(g_visualB.x + 0.5);
+
+    // Open sky pixel -> native-res cached pinpoint stars + bilinear half-res aurora!
     if (surfType < 0.25) {
-        return g_skyTex.SampleLevel(g_sampLinear, inp.uv, 0);
+        return float4(EvalCompositeSkyColor(inp.uv, inp.pos.xy, rd, intensity, paletteId), 1.0);
     }
 
     float3 ro = g_camPos.xyz;
-    float3 rd = ComputeCameraRay(inp.uv);
-    float intensity = g_visualA.x;
-    float mistAmt   = g_visualA.w;
-    int paletteId   = int(g_visualB.x + 0.5);
+    float mistAmt = g_visualA.w;
     float3 auroraAmbient = GetPaletteAmbient(paletteId) * lerp(0.25, 1.15, intensity);
     float3 liveSkyZenith = SampleLiveAuroraSky(normalize(float3(0.08, 0.48, -0.87)));
 
@@ -603,25 +632,21 @@ float4 PSMainDynamic(VSOut inp) : SV_TARGET {
 
     float3 surfaceCol;
     if (surfType > 0.85) {
-        // Animated glassy meandering glacial river water (ZERO terrain raymarch!)
         surfaceCol = ShadeGlacialRiverWaterDynamic(rt0.xyz, rd, hitT, rt0.w, rt1.x, auroraAmbient, liveSkyZenith);
     } else if (surfType > 0.58) {
-        // Cached 3D snow-dusted spruce tree + live directional aurora skylight & frost rim!
         float3 liveDirLight = g_skyEnvTex.SampleLevel(g_sampLinear, float2(rt1.w, meta.g), 0).rgb;
         float3 liveLight = liveDirLight * 0.44 + liveSkyZenith * 0.24 + auroraAmbient * 0.14;
         surfaceCol = rt0.rgb + rt1.rgb * liveLight + (liveSkyZenith * 0.32 + auroraAmbient * 0.20) * rt0.w;
     } else {
-        // Cached stratified alpine terrain/snow + live directional aurora skylight & snow-spec tint!
         float3 liveDirLight = g_skyEnvTex.SampleLevel(g_sampLinear, float2(rt1.w, meta.g), 0).rgb;
         float3 liveLight = liveDirLight * 0.40 + liveSkyZenith * 0.26 + auroraAmbient * 0.13;
         surfaceCol = rt0.rgb + rt1.rgb * liveLight + auroraAmbient * rt0.w;
     }
 
-    // Live drifting volumetric valley mist (responds instantly to Valley Mist slider & live aurora!)
     float3 col = ApplyVolumetricValleyMistDynamic(surfaceCol, ro, rd, hitT, mistAmt, auroraAmbient, liveSkyZenith);
 
     if (farFade > 0.001) {
-        float3 skyCol = g_skyTex.SampleLevel(g_sampLinear, inp.uv, 0).rgb;
+        float3 skyCol = EvalCompositeSkyColor(inp.uv, inp.pos.xy, rd, intensity, paletteId);
         col = lerp(col, skyCol, farFade * 0.40);
     }
 

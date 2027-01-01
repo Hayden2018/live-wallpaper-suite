@@ -142,11 +142,11 @@ float4 PSSmoke(ParticleVSOut input) : SV_Target {
     float depthSoft = saturate((sceneDist - input.viewZ + 0.15) * 2.8);
 
     float2 nUV = uv * 1.95 + float2(seed * 11.3, -time * 0.28 + seed * 5.7);
-    float wisp1 = Fbm2D(nUV, 3);
-    float wisp2 = Fbm2D(nUV * 1.95 + float2(wisp1 * 1.15, -wisp1 * 0.90), 3);
+    float wisp1 = Noise2D(nUV) * 0.65 + Noise2D(nUV * 2.04 + float2(17.1, 31.7)) * 0.35;
+    float wisp2 = Noise2D(nUV * 1.95 + float2(wisp1 * 1.15, -wisp1 * 0.90));
 
     float radial = smoothstep(1.0, 0.12, sqrt(r2));
-    float density = radial * smoothstep(0.30, 0.84, wisp1 * 0.55 + wisp2 * 0.65);
+    float density = radial * smoothstep(0.28, 0.82, wisp1 * 0.55 + wisp2 * 0.62);
 
     float fadeIn  = smoothstep(0.0, 0.20, life);
     float fadeOut = pow(1.0 - life, 1.60);

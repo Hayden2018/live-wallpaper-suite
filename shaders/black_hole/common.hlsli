@@ -53,6 +53,13 @@ float noise3D(float3 p) {
     return lerp(nxy0, nxy1, u.z);
 }
 
+float fbm3D_2(float3 p) {
+    float v = 0.5 * noise3D(p);
+    p = p * 2.05 + float3(7.3, -5.1, 11.4);
+    v += 0.25 * noise3D(p);
+    return v;
+}
+
 float fbm3D_3(float3 p) {
     float v = 0.0;
     float amp = 0.5;

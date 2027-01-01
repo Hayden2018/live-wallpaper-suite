@@ -73,6 +73,13 @@ float fbm2(float2 p) {
     return sum;
 }
 
+float fbm2_2(float2 p) {
+    float sum = 0.50 * valueNoise2(p);
+    p = mul(ROT2, p) * 2.04 + float2(13.7, 7.1);
+    sum += 0.25 * valueNoise2(p);
+    return sum * 1.333333;
+}
+
 float fbm2_3(float2 p) {
     float sum = 0.0;
     float amp = 0.5;
@@ -83,6 +90,15 @@ float fbm2_3(float2 p) {
         amp *= 0.5;
     }
     return sum;
+}
+
+float ridgedNoise2_2(float2 p) {
+    float n0 = 1.0 - abs(valueNoise2(p) * 2.0 - 1.0);
+    n0 = n0 * n0;
+    p = mul(ROT2, p) * 2.12 + float2(9.2, 4.7);
+    float n1 = 1.0 - abs(valueNoise2(p) * 2.0 - 1.0);
+    n1 = n1 * n1 * saturate(n0 * 1.6);
+    return n0 * 0.62 + n1 * 0.34;
 }
 
 float ridgedNoise2(float2 p) {

@@ -40,18 +40,17 @@ float4 PSBrightPass(FullscreenVSOut input) : SV_Target {
 }
 
 // -------------------------------------------------------------------------
-// Pass 2b: 9-Tap Separable Gaussian Blur
+// Pass 2b: Hardware-Bilinear 5-Tap Equivalent of 9-Tap Separable Gaussian Blur
 // -------------------------------------------------------------------------
 float4 PSBlur(FullscreenVSOut input) : SV_Target {
-    static const float WEIGHTS[5] = { 0.22702703, 0.19459459, 0.12162162, 0.05405405, 0.01621622 };
     float2 dir = gPostParams.xy;
-    float3 sum = gTexA.SampleLevel(gSamp, input.uv, 0).rgb * WEIGHTS[0];
-    [unroll]
-    for (int i = 1; i < 5; ++i) {
-        float2 off = dir * (float)i;
-        sum += gTexA.SampleLevel(gSamp, input.uv + off, 0).rgb * WEIGHTS[i];
-        sum += gTexA.SampleLevel(gSamp, input.uv - off, 0).rgb * WEIGHTS[i];
-    }
+    float3 sum = gTexA.SampleLevel(gSamp, input.uv, 0).rgb * 0.22702703;
+    float2 off1 = dir * 1.38461538;
+    float2 off2 = dir * 3.23076923;
+    sum += (gTexA.SampleLevel(gSamp, input.uv + off1, 0).rgb
+          + gTexA.SampleLevel(gSamp, input.uv - off1, 0).rgb) * 0.31621621;
+    sum += (gTexA.SampleLevel(gSamp, input.uv + off2, 0).rgb
+          + gTexA.SampleLevel(gSamp, input.uv - off2, 0).rgb) * 0.07027027;
     return float4(sum, 1.0);
 }
 
